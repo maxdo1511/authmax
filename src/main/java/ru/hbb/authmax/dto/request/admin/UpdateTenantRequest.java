@@ -1,0 +1,31 @@
+package ru.hbb.authmax.dto.request.admin;
+
+import jakarta.validation.constraints.Size;
+import lombok.Data;
+
+/**
+ * Patch-style update for tenant settings. Only non-null fields are applied.
+ */
+@Data
+public class UpdateTenantRequest {
+
+    @Size(max = 255)
+    private String name;
+
+    @Size(max = 2000)
+    private String description;
+
+    private Boolean isActive;
+    private Boolean requireEmailVerification;
+    private Boolean allowRegistration;
+    private Boolean allowPasswordAuth;
+    private Boolean allowOauth;
+    private Boolean require2fa;
+    private Boolean allowApiKeyAuth;
+    private Integer jwtAccessTtlSeconds;
+    private Integer jwtRefreshTtlSeconds;
+    private Integer emailVerificationTtlHours;
+    private Integer passwordResetTtlHours;
+    private Integer maxLoginAttempts;
+    private Integer lockoutDurationMinutes;
+}

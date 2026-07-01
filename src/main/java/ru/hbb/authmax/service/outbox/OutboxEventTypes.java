@@ -9,6 +9,7 @@ public final class OutboxEventTypes {
     public static final String EMAIL_VERIFICATION_REQUESTED = "EMAIL_VERIFICATION_REQUESTED";
     public static final String PASSWORD_RESET_REQUESTED = "PASSWORD_RESET_REQUESTED";
     public static final String TWO_FACTOR_CODE_REQUESTED = "TWO_FACTOR_CODE_REQUESTED";
+    public static final String INVITATION_CREATED = "INVITATION_CREATED";
 
     private OutboxEventTypes() {
     }

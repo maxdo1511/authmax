@@ -55,6 +55,13 @@ public class EmailConfig {
                 "Your 2FA code",
                 "Hi {{name}},\n\nYour verification code is: {{code}}\n\nIt expires in {{ttl_minutes}} minutes.\n"
         );
+        private Template invitation = new Template(
+                "You're invited to {{tenant_name}}",
+                "Hello,\n\nYou have been invited to join {{tenant_name}}.\n"
+                        + "Complete your registration here:\n"
+                        + "{{base_url}}/register?tenant={{tenant_key}}&invite={{token}}\n\n"
+                        + "The invitation expires in {{ttl_hours}}h.\n"
+        );
     }
 
     @Data

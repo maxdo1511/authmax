@@ -142,6 +142,147 @@ AuthMax поддерживает OAuth 2.0 провайдеры (Google, GitHub 
 | `jwtRefreshTtlSeconds` | integer | 2592000 | TTL refresh токена (30 дней) |
 | `maxLoginAttempts` | integer | 5 | Максимум попыток логина |
 | `lockoutDurationMinutes` | integer | 30 | Длительность блокировки после превышения лимита |
+| `authDelivery` | enum | `HEADER` | Способ доставки токенов: `HEADER` или `COOKIE` (см. ниже) |
+| `registrationMode` | enum | `OPEN` | Политика регистрации: `OPEN` / `DOMAIN_WHITELIST` / `INVITE_ONLY` / `DISABLED` |
+| `autoJoinByDomain` | boolean | false | Авто-привязка пользователя к tenant'у по домену email |
+
+> Поля передаются в `POST`/`PUT /api/v1/admin/tenant` **плоско** (без вложенного `settings`),
+> например `{ "tenantKey": "...", "name": "...", "authDelivery": "COOKIE", "registrationMode": "DOMAIN_WHITELIST" }`.
+
+## Корпоративная аутентификация
+
+Эти возможности настраиваются **на уровне tenant'а** — у разных приложений может быть разное
+поведение (одно ходит с заголовком, другое — через cookie; в одном открытая регистрация, в другом —
+только по приглашению). Управляются через `/api/v1/admin/tenant/**` (роль `TENANT_ADMIN`).
+
+### Доставка токенов через cookie (`authDelivery`)
+
+По умолчанию (`HEADER`) токены возвращаются в теле JSON, и клиент отправляет access-токен через
+`Authorization: Bearer` — как описано во всех сценариях ниже. Это подходит для мобильных приложений,
+бэкендов и кросс-доменных SPA.
+
+Для веб-приложения **на том же домене**, что и AuthMax, можно включить режим `COOKIE`:
+
+```json
+PUT /api/v1/admin/tenant/myapp-web
+{ "authDelivery": "COOKIE" }
+```
+
+Тогда при `login` / `refresh` / `login/2fa` / OAuth-callback сервер ставит **HttpOnly**-cookie:
+
+```
+Set-Cookie: am_access=<jwt>;       HttpOnly; Secure; SameSite=Strict; Path=/
+Set-Cookie: am_refresh=<token>;    HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth
+```
+
+- **refresh-токен в режиме COOKIE не возвращается в теле ответа** — он живёт только в HttpOnly-cookie
+  и недоступен из JavaScript (защита от XSS-кражи). Access-токен дублируется в теле для удобства.
+- `JwtAuthenticationFilter` читает access-токен из cookie `am_access`, когда нет заголовка
+  `Authorization`. То есть на фронте не нужно вручную подставлять токен — браузер шлёт cookie сам.
+- `refresh` и `logout` берут refresh-токен из cookie `am_refresh`, тело запроса можно не отправлять.
+
+**Запрос с cookie (браузер):**
+```javascript
+// Логин: токены окажутся в HttpOnly-cookie, JS их не видит
+await fetch('https://authmax.example.com/api/v1/auth/login', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  credentials: 'include', // обязательно, чтобы браузер принимал/слал cookie
+  body: JSON.stringify({ tenantKey: 'myapp-web', email, password })
+});
+
+// Последующие запросы — тоже с credentials: 'include', без Authorization
+await fetch('https://authmax.example.com/api/v1/user/profile', { credentials: 'include' });
+```
+
+> Cookie-режим рассчитан на **same-site**: cookie ставятся с `SameSite=Strict`, поэтому
+> кросс-доменные клиенты их не получают и должны использовать заголовок (`authDelivery: HEADER`).
+
+#### Разрешённые домены для cookie (CSRF)
+
+Поскольку cookie прикрепляются браузером автоматически, изменяющие запросы (POST/PUT/PATCH/DELETE),
+аутентифицированные **через cookie**, проходят CSRF-проверку: заголовок `Origin` должен совпадать с
+одним из разрешённых origin'ов tenant'а. Список настраивается самостоятельно:
+
+```json
+POST /api/v1/admin/tenant/myapp-web/cookie-origins
+{ "origin": "https://app.company.com" }
+
+GET    /api/v1/admin/tenant/myapp-web/cookie-origins
+DELETE /api/v1/admin/tenant/myapp-web/cookie-origins/{id}
+```
+
+> ⚠️ Tenant в режиме `COOKIE` должен иметь хотя бы один cookie-origin, иначе изменяющие запросы
+> будут отклонены с `403`. Запросы с `Authorization: Bearer` под CSRF-проверку не попадают.
+
+### Политика регистрации (`registrationMode`)
+
+Применяется на **всех путях создания аккаунта** — обычная регистрация и первый вход через OAuth.
+На логин уже существующих участников не влияет.
+
+| Режим | Кто может создать аккаунт |
+|-------|---------------------------|
+| `OPEN` | любой (поведение по умолчанию) |
+| `DOMAIN_WHITELIST` | только email с доменом из allow-list |
+| `INVITE_ONLY` | только по валидному приглашению |
+| `DISABLED` | никто (эквивалент `allowRegistration=false`) |
+
+#### Whitelist доменов
+
+```json
+POST /api/v1/admin/tenant/myapp-web/email-domains
+{ "domain": "company.com" }
+
+GET    /api/v1/admin/tenant/myapp-web/email-domains
+DELETE /api/v1/admin/tenant/myapp-web/email-domains/{id}
+```
+
+При `registrationMode = DOMAIN_WHITELIST` попытка зарегистрироваться с чужого домена вернёт
+`403 EMAIL_DOMAIN_NOT_ALLOWED`.
+
+#### Приглашения (`INVITE_ONLY`)
+
+Админ tenant'а выпускает приглашение — на email уходит письмо со ссылкой-токеном:
+
+```json
+POST /api/v1/admin/tenant/myapp-web/invitations
+{ "email": "newhire@company.com", "role": "USER" }
+```
+
+**Response (201)** — `token` показывается **один раз** (для ссылки):
+```json
+{
+  "success": true,
+  "data": {
+    "id": 10,
+    "email": "newhire@company.com",
+    "role": "USER",
+    "status": "PENDING",
+    "token": "kJ3f...big-random...",
+    "expiresAt": "2026-06-28T10:00:00Z"
+  }
+}
+```
+
+```json
+GET    /api/v1/admin/tenant/myapp-web/invitations        // список (без token)
+DELETE /api/v1/admin/tenant/myapp-web/invitations/{id}   // отозвать
+```
+
+Пользователь завершает регистрацию, передав токен в обычный `register`:
+```json
+POST /api/v1/auth/register
+{ "tenantKey": "myapp-web", "email": "newhire@company.com",
+  "password": "SecurePass123", "firstName": "New", "inviteToken": "kJ3f..." }
+```
+Принятие приглашения **сразу помечает email верифицированным** и выдаёт роль из приглашения.
+Без валидного токена в режиме `INVITE_ONLY` регистрация вернёт `403 INVITE_REQUIRED`.
+
+### Авто-привязка по домену (`autoJoinByDomain`)
+
+Если включено и домен email пользователя есть в whitelist, то пользователь, входящий в tenant, в
+котором он ещё не состоит, автоматически получает членство (роль `USER`) вместо отказа. Удобно для
+корпоративного портала: любой сотрудник с `@company.com` получает доступ при первом входе.
 
 ## Шаг 2: Получение API ключа
 
@@ -374,6 +515,10 @@ class AuthService {
 - ✅ Refresh token - в httpOnly cookie или secure storage
 - ❌ НЕ храните токены в localStorage (XSS уязвимость)
 - ❌ НЕ храните токены в обычных cookies (CSRF уязвимость)
+
+> 💡 Для same-site веб-приложений можно вообще не хранить токены на фронте: включите у tenant'а
+> `authDelivery: COOKIE` — AuthMax сам положит токены в HttpOnly-cookie (refresh недоступен из JS),
+> а CSRF закроется проверкой Origin. См. раздел **Корпоративная аутентификация**.
 
 ### Сценарий 4: Обновление access токена
 
@@ -832,6 +977,10 @@ async function validateToken(token) {
 | 403 | `EMAIL_NOT_VERIFIED` | Email не верифицирован | Показать форму повторной отправки |
 | 403 | `2FA_REQUIRED` | Требуется 2FA | Показать форму ввода 2FA кода |
 | 403 | `ACCESS_DENIED` | Доступ запрещен | Показать сообщение об ошибке |
+| 403 | `REGISTRATION_DISABLED` | Регистрация в tenant'е отключена | Скрыть форму регистрации |
+| 403 | `EMAIL_DOMAIN_NOT_ALLOWED` | Домен email не в whitelist | Сообщить о корпоративном ограничении |
+| 403 | `INVITE_REQUIRED` | Нужно приглашение (INVITE_ONLY) | Запросить приглашение у админа |
+| 403 | `INVALID_INVITE` | Приглашение неверно/истекло/использовано | Запросить новое приглашение |
 | 404 | `USER_NOT_FOUND` | Пользователь не найден | Показать ошибку |
 | 404 | `TENANT_NOT_FOUND` | Tenant не найден | Проверить tenant_key |
 | 429 | `RATE_LIMIT_EXCEEDED` | Превышен лимит попыток | Показать retry-after |

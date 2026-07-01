@@ -34,4 +34,10 @@ public class RegisterRequest {
 
     @Size(max = 100, message = "Last name must not exceed 100 characters")
     private String lastName;
+
+    /**
+     * Optional invitation token. Required when the tenant's registration mode is INVITE_ONLY;
+     * ignored otherwise.
+     */
+    private String inviteToken;
 }

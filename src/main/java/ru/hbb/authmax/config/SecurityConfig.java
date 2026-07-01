@@ -19,6 +19,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import ru.hbb.authmax.security.filter.ApiKeyAuthenticationFilter;
+import ru.hbb.authmax.security.filter.CookieCsrfFilter;
 import ru.hbb.authmax.security.filter.JwtAuthenticationFilter;
 import ru.hbb.authmax.security.filter.TenantContextFilter;
 
@@ -32,6 +33,7 @@ public class SecurityConfig {
     private final TenantContextFilter tenantContextFilter;
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final ApiKeyAuthenticationFilter apiKeyAuthenticationFilter;
+    private final CookieCsrfFilter cookieCsrfFilter;
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
@@ -57,7 +59,9 @@ public class SecurityConfig {
                     .anyRequest().authenticated())
             .addFilterBefore(tenantContextFilter, UsernamePasswordAuthenticationFilter.class)
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-            .addFilterBefore(apiKeyAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(apiKeyAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+            // After authentication is established: reject forged cookie-auth state changes.
+            .addFilterAfter(cookieCsrfFilter, ApiKeyAuthenticationFilter.class);
 
         return http.build();
     }

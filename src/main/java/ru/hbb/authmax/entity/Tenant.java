@@ -71,6 +71,33 @@ public class Tenant {
     @Builder.Default
     private Boolean allowApiKeyAuth = false;
 
+    // ===== Corporate / delivery settings =====
+
+    /**
+     * How tokens are delivered to this tenant's clients (header vs HttpOnly cookie).
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "auth_delivery", nullable = false, length = 16)
+    @Builder.Default
+    private AuthDelivery authDelivery = AuthDelivery.HEADER;
+
+    /**
+     * Who may create accounts in this tenant. Supersedes {@link #allowRegistration}
+     * ({@code allowRegistration == false} is treated as {@link RegistrationMode#DISABLED}).
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "registration_mode", nullable = false, length = 32)
+    @Builder.Default
+    private RegistrationMode registrationMode = RegistrationMode.OPEN;
+
+    /**
+     * When true, an existing user whose email domain matches the allow-list is automatically
+     * granted membership in this tenant on first authentication, without an admin adding them.
+     */
+    @Column(name = "auto_join_by_domain", nullable = false)
+    @Builder.Default
+    private Boolean autoJoinByDomain = false;
+
     // ===== Token Settings =====
 
     @Column(name = "jwt_access_ttl_seconds")

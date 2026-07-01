@@ -25,6 +25,8 @@ import ru.hbb.authmax.exception.TenantNotFoundException;
 import ru.hbb.authmax.repository.*;
 import ru.hbb.authmax.service.auth.AuthenticationService;
 import ru.hbb.authmax.service.auth.JwtService;
+import ru.hbb.authmax.service.tenant.InvitationService;
+import ru.hbb.authmax.service.tenant.RegistrationPolicyService;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -45,6 +47,8 @@ public class OAuth2Service {
     private final OAuthAdapterRegistry adapters;
     private final JwtService jwtService;
     private final AuthenticationService authenticationService;
+    private final RegistrationPolicyService registrationPolicyService;
+    private final InvitationService invitationService;
     private final OAuthProperties oauthProperties;
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate = new RestTemplate();
@@ -136,29 +140,50 @@ public class OAuth2Service {
                 .findByProviderAndProviderUserIdAndTenantId(pname, userInfo.providerUserId(), tenant.getId())
                 .orElse(null);
 
-        User user;
+        // Resolve the existing user (by connection or email) without creating anything yet.
+        User user = null;
         if (connection != null) {
             user = connection.getUser();
-        } else if (userInfo.email() != null
-                && (user = userRepository.findActiveByEmail(userInfo.email()).orElse(null)) != null) {
+        } else if (userInfo.email() != null) {
+            user = userRepository.findActiveByEmail(userInfo.email()).orElse(null);
+        }
+
+        boolean membershipExists = user != null
+                && userTenantRepository.findByUserAndTenantAndIsActiveTrue(user, tenant).isPresent();
+
+        // Creating a user or a new tenant membership counts as account creation → gate it by the
+        // tenant's registration policy. Returning members (membership already present) are exempt.
+        TenantInvitation oauthInvite = null;
+        if (user == null || !membershipExists) {
+            oauthInvite = gateOauthProvisioning(tenant, userInfo.email());
+        }
+
+        if (user == null) {
+            user = createUserFromOAuth(userInfo);
+            connection = saveConnection(provider, tenant, user, userInfo, tokens);
+        } else if (connection == null) {
             // Same email already exists in our DB → link to that account. Trust the OAuth
             // provider's email verification.
-            connection = saveConnection(provider, tenant, user, userInfo, tokens);
-        } else {
-            user = createUserFromOAuth(userInfo);
             connection = saveConnection(provider, tenant, user, userInfo, tokens);
         }
 
         final User resolvedUser = user;
+        final TenantInvitation invite = oauthInvite;
         UserTenant userTenant = userTenantRepository
                 .findByUserAndTenantAndIsActiveTrue(resolvedUser, tenant)
-                .orElseGet(() -> userTenantRepository.save(UserTenant.builder()
-                        .user(resolvedUser)
-                        .tenant(tenant)
-                        .role(UserRole.USER)
-                        .twoFaEnabled(false)
-                        .isActive(true)
-                        .build()));
+                .orElseGet(() -> {
+                    UserTenant created = userTenantRepository.save(UserTenant.builder()
+                            .user(resolvedUser)
+                            .tenant(tenant)
+                            .role(invite != null ? invite.getRole() : UserRole.USER)
+                            .twoFaEnabled(false)
+                            .isActive(true)
+                            .build());
+                    if (invite != null) {
+                        invitationService.accept(invite);
+                    }
+                    return created;
+                });
 
         // Touch updated_at + persist new access/refresh tokens for the connection.
         connection.setAccessToken(tokens.accessToken());
@@ -171,6 +196,36 @@ public class OAuth2Service {
         AuthResponse auth = authenticationService.finalizeLogin(user, userTenant, tenant,
                 null, userAgent, ipAddress);
         return new CallbackResult(auth, postLoginRedirect);
+    }
+
+    /**
+     * Enforce the tenant's registration policy when an OAuth login would create a new user or a
+     * new tenant membership. Mirrors the password-registration gating.
+     *
+     * @return the pending invitation under INVITE_ONLY, otherwise {@code null}.
+     */
+    private TenantInvitation gateOauthProvisioning(Tenant tenant, String email) {
+        switch (registrationPolicyService.effectiveMode(tenant)) {
+            case DISABLED:
+                throw new AuthmaxException("Registration is disabled for this tenant",
+                        "REGISTRATION_DISABLED", org.springframework.http.HttpStatus.FORBIDDEN);
+            case DOMAIN_WHITELIST:
+                if (!registrationPolicyService.matchesWhitelist(tenant, email)) {
+                    throw new AuthmaxException("Email domain is not allowed for this tenant",
+                            "EMAIL_DOMAIN_NOT_ALLOWED", org.springframework.http.HttpStatus.FORBIDDEN);
+                }
+                return null;
+            case INVITE_ONLY:
+                TenantInvitation pending = invitationService.findPending(tenant, email);
+                if (pending == null) {
+                    throw new AuthmaxException("An invitation is required to register for this tenant",
+                            "INVITE_REQUIRED", org.springframework.http.HttpStatus.FORBIDDEN);
+                }
+                return pending;
+            case OPEN:
+            default:
+                return null;
+        }
     }
 
     private OAuthConnection saveConnection(OAuthProvider provider, Tenant tenant, User user,

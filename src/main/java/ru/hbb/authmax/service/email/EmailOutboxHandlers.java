@@ -60,6 +60,23 @@ public class EmailOutboxHandlers {
     }
 
     @Bean
+    public OutboxHandler invitationHandler() {
+        return new OutboxHandler() {
+            @Override
+            public String eventType() {
+                return OutboxEventTypes.INVITATION_CREATED;
+            }
+
+            @Override
+            public void handle(OutboxEvent event) throws Exception {
+                Map<String, String> payload = parse(event);
+                var rendered = renderer.render(emailConfig.getTemplates().getInvitation(), payload);
+                emailService.send(payload.get("email"), rendered.subject(), rendered.body());
+            }
+        };
+    }
+
+    @Bean
     public OutboxHandler twoFactorHandler() {
         return new OutboxHandler() {
             @Override

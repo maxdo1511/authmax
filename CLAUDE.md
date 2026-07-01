@@ -4,498 +4,160 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**authmax** is a centralized multi-tenant authentication service built with Spring Boot 3.5.5 and Java 21. The service provides comprehensive authentication and user management for multiple client applications (tenants) with a shared user database.
+**authmax** is a centralized, multi-tenant authentication service (Spring Boot 3.5.5 / Java 21).
+One deployment serves many client applications ("tenants") from a shared user database. Each tenant
+has its own JWT TTLs, 2FA / email-verification policy, OAuth providers, and API keys, but users live
+in one `users` table and may belong to multiple tenants with different roles.
 
-**Tech Stack:**
-- Spring Boot 3.5.5 (Web, Security, Data JPA, Validation, Mail, Actuator, OAuth2 Client)
-- Java 21
-- PostgreSQL database
-- JWT authentication (using jjwt 0.12.5)
-- Flyway for database migrations
-- Maven build system
-- Lombok for code generation
-- BCrypt for password hashing
+The service is **fully implemented and operational** — not a skeleton. All 13 entities/repositories,
+6 controllers, the full service layer, security filter chain, OAuth flows, the outbox email pipeline,
+and a static super-admin dashboard exist and have test coverage.
 
-**Core Features:**
-- **Multi-tenancy**: Single database with shared users, tenant-specific settings
-- **Authentication Methods**: JWT (access/refresh tokens), OAuth 2.0 (Google, GitHub), API Keys
-- **Token Validation API**: REST endpoint for client applications to validate tokens and get user UID
-- **User Management**: Full lifecycle - registration, login/logout, profile management, password reset, email verification
-- **2FA**: Email-based two-factor authentication (configurable per tenant)
-- **Rate Limiting**: Login attempt tracking with configurable lockouts
-- **Outbox Pattern**: Reliable email delivery with retry mechanism
-- **Audit Logging**: Comprehensive security event tracking
-- **Feature Flags**: Tenant-level configuration overrides
+**Tech stack:** Spring Boot 3.5.5 (Web, Security, Data JPA, Validation, Mail, Actuator, OAuth2 Client),
+Java 21, PostgreSQL 15+, JJWT 0.12.5 (HS512), Flyway, Maven, Lombok, BCrypt. Tests use Testcontainers
+with real PostgreSQL.
 
-## Build & Run Commands
+Primary user-facing docs are in Russian: `README.md` (quick start, FAQ), `INTEGRATION.md` (client
+integration), `TESTING.md` (test suite). Read these for usage details and end-to-end examples.
 
-**Build the project:**
+## Build, Run, Test
+
 ```bash
-./mvnw clean install
+./mvnw clean install            # build
+./mvnw spring-boot:run          # run (prod profile)
+./mvnw spring-boot:run -Dspring-boot.run.arguments="--spring.profiles.active=dev"  # dev + seed data
+./mvnw package                  # jar → target/authmax-0.0.1-SNAPSHOT.jar
+
+./mvnw test                     # all tests (requires Docker — Testcontainers spins up PostgreSQL)
+./mvnw test -Dtest="*Test"            # unit tests
+./mvnw test -Dtest="*IntegrationTest" # integration tests
+./mvnw test -Dtest=JwtServiceTest                       # single class
+./mvnw test -Dtest=JwtServiceTest#shouldGenerateValidAccessToken  # single method
 ```
 
-**Run the application:**
-```bash
-# Production mode
-./mvnw spring-boot:run
-
-# Development mode (with test data)
-./mvnw spring-boot:run -Dspring-boot.run.arguments="--spring.profiles.active=dev"
-```
-
-**Test users (dev profile only):**
-- Regular user: `test@example.com` / `SecurePass123` (USER role)
-- Admin user: `admin@example.com` / `AdminPass123` (TENANT_ADMIN role)
-- Tenant: `default`
-
-**Run tests:**
-```bash
-# All tests
-./mvnw test
-
-# Unit tests only
-./mvnw test -Dtest=*Test
-
-# Integration tests only
-./mvnw test -Dtest=*IntegrationTest
-```
-
-**Run a single test class:**
-```bash
-./mvnw test -Dtest=ClassName
-```
-
-**Run a single test method:**
-```bash
-./mvnw test -Dtest=ClassName#methodName
-```
-
-**Package as JAR:**
-```bash
-./mvnw package
-```
-
-**Run packaged JAR:**
-```bash
-java -jar target/authmax-0.0.1-SNAPSHOT.jar
-```
-
-## Architecture & Structure
-
-### Database Schema (13 Tables)
-
-**Core Tables:**
-1. `users` - User accounts (uid, email, password_hash, email_verified, first_name, last_name)
-2. `tenants` - Client applications with settings (tenant_key, name, require_email_verification, require_2fa, jwt_ttl, etc.)
-3. `user_tenants` - Many-to-many user-tenant relationship (role, two_fa_enabled, login history)
-4. `refresh_tokens` - Long-lived tokens for refreshing access tokens (token, user_id, tenant_id, device tracking)
-
-**Authentication Tables:**
-5. `api_keys` - API keys for service integration (key_hash, tenant_id, scopes)
-6. `oauth_providers` - OAuth2 provider configuration per tenant (provider_name, client_id, client_secret)
-7. `oauth_connections` - User OAuth account links (user_id, provider, provider_user_id, tenant_id)
-
-**Email & Security Tables:**
-8. `email_verification_tokens` - Email verification tokens with expiry
-9. `password_reset_tokens` - Password reset tokens with expiry
-10. `two_factor_tokens` - 6-digit codes for 2FA via email
-11. `login_attempts` - Login attempt tracking for rate limiting
-
-**System Tables:**
-12. `outbox_events` - Outbox pattern for reliable email delivery (PENDING/PROCESSING/COMPLETED/FAILED)
-13. `audit_logs` - Security event audit trail (LOGIN, LOGOUT, PASSWORD_CHANGE, etc.)
-
-### Package Structure
-
-```
-ru.hbb.authmax/
-├── config/                 # Configuration classes
-│   ├── SecurityConfig      # Spring Security setup (filters, CORS, stateless sessions)
-│   ├── JwtConfig           # JWT settings (access/refresh TTL, secret, issuer)
-│   ├── FeatureFlagConfig   # Global feature flags from env
-│   ├── EmailConfig         # Email settings (from address, enabled flag)
-│   ├── OutboxConfig        # Outbox pattern settings (retry, backoff)
-│   └── AsyncConfig         # Async processing config (thread pool for emails)
-│
-├── entity/                 # JPA entities (currently: User, Tenant, UserTenant, RefreshToken)
-│   └── (13 entities total planned)
-│
-├── repository/             # Spring Data JPA repositories
-│   ├── UserRepository      # Find by email/UID, check active users
-│   ├── TenantRepository    # Find by tenant_key, check active tenants
-│   ├── UserTenantRepository # User-tenant relationships, access checks
-│   └── RefreshTokenRepository # Token validation, revocation, cleanup
-│
-├── dto/                    # Data Transfer Objects
-│   └── response/common/
-│       ├── ApiResponse     # Generic success response wrapper
-│       └── ErrorResponse   # Standard error response format
-│
-├── controller/             # REST API controllers (planned)
-│   ├── AuthController      # /api/v1/auth/** - register, login, logout, password reset
-│   ├── UserController      # /api/v1/user/** - profile management
-│   ├── ValidationController # /api/v1/validate - token validation for clients
-│   ├── TenantAdminController # /api/v1/admin/tenant/** - tenant management
-│   └── OAuth2Controller    # /api/v1/oauth2/** - OAuth flow
-│
-├── service/                # Business logic (planned)
-│   ├── auth/              # JwtService, PasswordService, AuthenticationService, TwoFactorService
-│   ├── user/              # UserService, UserRegistrationService, EmailVerificationService, PasswordResetService
-│   ├── tenant/            # TenantService, TenantContextService (ThreadLocal for current tenant)
-│   ├── oauth/             # OAuth2Service, account linking
-│   ├── apikey/            # ApiKeyService, generation/validation
-│   ├── email/             # EmailService, templates
-│   ├── outbox/            # OutboxService, OutboxDispatcher (scheduled)
-│   └── audit/             # AuditService
-│
-├── security/               # Security components (planned)
-│   ├── filter/            # JwtAuthenticationFilter, ApiKeyAuthenticationFilter, TenantContextFilter
-│   ├── authentication/    # Custom authentication tokens
-│   ├── oauth2/            # OAuth2 handlers
-│   └── TenantContext      # ThreadLocal tenant holder
-│
-├── exception/              # Exception handling
-│   ├── AuthmaxException   # Base exception with code and HTTP status
-│   ├── AuthenticationException, UserNotFoundException, TenantNotFoundException
-│   ├── InvalidTokenException, EmailNotVerifiedException, TwoFactorRequiredException
-│   ├── RateLimitExceededException
-│   └── GlobalExceptionHandler # @RestControllerAdvice for consistent error responses
-│
-└── util/                   # Utilities (planned)
-    ├── TokenGenerator      # Secure token generation
-    └── DateTimeUtils       # Date/time helpers
-```
-
-### Configuration Files
-
-**application.properties:**
-- Database connection (PostgreSQL)
-- Flyway migrations setup
-- JPA/Hibernate settings
-- Logging levels
-- Actuator endpoints
-- JWT configuration (access-ttl, refresh-ttl, secret, issuer)
-- Feature flags (2fa-email, require-email-verify, allow-change-*)
-- Email configuration (from-address, from-name, enabled)
-- Outbox configuration (retry logic, backoff multiplier)
-
-**env file:**
-Environment variable mappings for:
-- JWT secrets and TTLs
-- Feature flags (global defaults)
-- Email SMTP settings
-- Outbox retry configuration
-- Admin registration key
-
-## Current Implementation Status
-
-### ✅ Phase 1: Foundation (COMPLETED)
-
-**1. Database Schema**
-- Created Flyway migration: `V1__initial_schema.sql`
-- All 13 tables with proper indexes, foreign keys, and triggers
-- Initial data: Default tenant seeded
-- Auto-update triggers for `updated_at` columns
-
-**2. Core Entities (4/13 completed)**
-- ✅ `User` - User accounts with UUID, email verification, soft delete
-- ✅ `Tenant` - Multi-tenant configuration with settings
-- ✅ `UserTenant` - Many-to-many relationship with roles and 2FA settings
-- ✅ `RefreshToken` - Token management with device tracking and revocation
-- 🔲 Remaining entities: ApiKey, OAuthProvider, OAuthConnection, EmailVerificationToken, PasswordResetToken, TwoFactorToken, LoginAttempt, OutboxEvent, AuditLog
-
-**3. Repositories (4/13 completed)**
-- ✅ `UserRepository` - Find by email/UID, active user checks
-- ✅ `TenantRepository` - Find by tenant_key, active tenant checks
-- ✅ `UserTenantRepository` - Relationship queries, access validation
-- ✅ `RefreshTokenRepository` - Token validation, bulk revocation, cleanup
-- 🔲 Remaining repositories for other entities
-
-**4. Configuration Classes**
-- ✅ `JwtConfig` - JWT settings loaded from env (access/refresh TTL, secret, issuer)
-- ✅ `FeatureFlagConfig` - Global feature flags (2FA, email verification, profile changes)
-- ✅ `EmailConfig` - Email settings (from address, enabled flag)
-- ✅ `OutboxConfig` - Outbox pattern settings (retry logic, exponential backoff)
-- ✅ `AsyncConfig` - Thread pool for async processing (email, outbox)
-
-**5. Security Configuration**
-- ✅ `SecurityConfig` - Basic setup with:
-  - Stateless session management (JWT-based)
-  - CORS configuration
-  - CSRF disabled (stateless API)
-  - Public endpoints: `/api/v1/auth/**`, `/api/v1/oauth2/**`, actuator health
-  - BCrypt password encoder (cost factor: 12)
-  - TODO: Add JWT and API key authentication filters
-
-**6. Exception Handling**
-- ✅ `AuthmaxException` - Base exception with error code and HTTP status
-- ✅ 7 specific exceptions:
-  - `AuthenticationException` (401)
-  - `UserNotFoundException` (404)
-  - `TenantNotFoundException` (404)
-  - `InvalidTokenException` (401)
-  - `EmailNotVerifiedException` (403)
-  - `TwoFactorRequiredException` (403 with challengeId)
-  - `RateLimitExceededException` (429 with retryAfter)
-- ✅ `GlobalExceptionHandler` - Centralized error handling with consistent response format
-- ✅ `ErrorResponse` & `ApiResponse` - Standard DTOs for all API responses
-
-### 🔲 Phase 2: JWT Authentication (Next Steps)
-
-**Step 6: JWT Service**
-- Implement JWT token generation and validation
-- Use jjwt library with HS512 algorithm
-- Include claims: sub (UID), email, tenant, roles, exp, iat, iss
-- Methods: `generateAccessToken()`, `generateRefreshToken()`, `validateToken()`, `extractClaims()`
-
-**Step 7: Password Service**
-- Implement password hashing with BCrypt
-- Password strength validation (min length, complexity)
-- Methods: `hashPassword()`, `verifyPassword()`, `validatePasswordStrength()`
-
-**Step 8: User Registration**
-- Create DTOs: `RegisterRequest`, `AuthResponse`
-- Implement `UserRegistrationService`
-- Create `AuthController` with POST `/api/v1/auth/register`
-- Generate email verification token
-- Store in outbox for async sending
-
-**Step 9: JWT Authentication Filter**
-- Implement `JwtAuthenticationFilter` extending OncePerRequestFilter
-- Extract JWT from `Authorization: Bearer` header
-- Validate token and load user details
-- Set SecurityContext with authentication
-- Add to SecurityConfig filter chain
-
-**Step 10: Login Endpoint**
-- Implement `AuthenticationService.login()`
-- Validate email/password
-- Check email verification requirement (from tenant settings)
-- Check 2FA requirement
-- Generate access + refresh tokens
-- Store refresh token in DB
-- Add POST `/api/v1/auth/login` endpoint
-
-### 🔲 Remaining Phases (3-10)
-
-**Phase 3: Email Verification** (Steps 11-13)
-- Email service, outbox pattern implementation, verification flow
-
-**Phase 4: Multi-tenancy** (Steps 14-17)
-- Tenant context, tenant-aware authentication, admin API
-
-**Phase 5: User Management** (Steps 18-20)
-- Profile management, password reset, logout/refresh
-
-**Phase 6: Token Validation API** (Steps 21-22)
-- API key authentication, validation endpoint for client apps
-
-**Phase 7: 2FA** (Steps 23-24)
-- Email-based 2FA implementation, flow integration
-
-**Phase 8: OAuth2** (Steps 25-27)
-- OAuth2 configuration, flow implementation, account linking
-
-**Phase 9: Audit & Monitoring** (Steps 28-29)
-- Audit logging, health checks, metrics
-
-**Phase 10: Testing & Docs** (Steps 30-31)
-- Integration tests, API documentation with Swagger
-
-## REST API Design (Planned)
-
-### Public Authentication API (`/api/v1/auth/*`)
-- `POST /register` - User registration (tenantKey, email, password, firstName, lastName)
-- `POST /login` - Login (tenantKey, email, password) → returns access + refresh tokens
-- `POST /login/2fa` - Complete 2FA challenge (challengeId, code)
-- `POST /refresh` - Refresh access token (refreshToken)
-- `POST /logout` - Logout and revoke refresh token
-- `POST /forgot-password` - Request password reset email
-- `POST /reset-password` - Reset password with token
-- `POST /verify-email` - Verify email with token
-- `POST /resend-verification` - Resend verification email
-
-### OAuth2 API (`/api/v1/oauth2/*`)
-- `GET /authorize/{provider}?tenant={tenantKey}` - Initiate OAuth flow (Google, GitHub)
-- `GET /callback/{provider}` - OAuth callback (handled by Spring Security)
-
-### Token Validation API (`/api/v1/validate`)
-- `POST /validate` - Validate JWT token for client applications
-  - Auth: `X-API-Key` or service token
-  - Request: `{token, tenantKey}`
-  - Response: `{valid, userUid, email, tenantKey, roles, expiresAt}` or `{valid: false, reason}`
-
-### User Profile API (`/api/v1/user/*`) - Requires JWT
-- `GET /profile` - Get current user profile
-- `PUT /profile` - Update profile (firstName, lastName)
-- `PUT /email` - Change email (requires verification)
-- `PUT /password` - Change password
-- `POST /2fa/enable` - Enable 2FA
-- `POST /2fa/verify` - Verify and complete 2FA setup
-- `DELETE /2fa` - Disable 2FA
-
-### Tenant Admin API (`/api/v1/admin/tenant/*`) - Requires TENANT_ADMIN role
-- `POST /` - Create new tenant
-- `GET /{tenantKey}` - Get tenant details
-- `PUT /{tenantKey}` - Update tenant settings
-- `GET /{tenantKey}/users` - List users in tenant
-- `POST /{tenantKey}/api-keys` - Create API key
-- `GET /{tenantKey}/api-keys` - List API keys
-- `DELETE /{tenantKey}/api-keys/{keyId}` - Revoke API key
-- `POST /{tenantKey}/oauth/providers` - Configure OAuth provider
-- `GET /{tenantKey}/oauth/providers` - List OAuth providers
-
-## Development Notes
-
-**Multi-tenancy Architecture:**
-- **Tenant Resolution Order:**
-  1. JWT claim `tenant` (authenticated endpoints)
-  2. Request body `tenantKey` (public endpoints like login, register)
-  3. API key lookup (validation endpoint)
-- **Filter Chain Order:**
-  1. `TenantContextFilter` - Extract and store tenant in ThreadLocal
-  2. `JwtAuthenticationFilter` - Validate JWT and set SecurityContext
-  3. `ApiKeyAuthenticationFilter` - Validate API key for service calls
-- **Data Isolation:** All queries automatically filter by `tenant_id`
-
-**Security Best Practices:**
-- JWT access tokens are stateless and short-lived (15 min default)
-- Refresh tokens are stored in DB and can be revoked
-- BCrypt with cost factor 12 for password hashing
-- Rate limiting on login attempts (configurable per tenant)
-- HTTPS required in production
-- CORS configured per tenant
-- Audit logging for security events
-
-**Lombok:**
-The project uses Lombok for reducing boilerplate. The annotation processor is configured in the Maven compiler plugin. Make sure your IDE has Lombok plugin installed and annotation processing enabled.
-
-**Database:**
-PostgreSQL is required. Configure connection details via application.properties or environment variables (DB_USERNAME, DB_PASSWORD).
-
-**Environment Configuration:**
-The `env` file documents all available configuration options. When implementing features, respect these settings:
-- Global defaults in `env` file (APP_FEATURE_*, APP_JWT_*, etc.)
-- Tenant-specific overrides in `tenants` table (nullable columns)
-- Priority: Tenant DB setting > Global env setting > Default value
-
-**Outbox Pattern:**
-The application uses the outbox pattern for reliable email delivery:
-1. Create `OutboxEvent` in same transaction as business logic
-2. Background `OutboxDispatcher` scheduled task processes pending events
-3. Exponential backoff retry on failures (configurable max retries)
-4. Status: PENDING → PROCESSING → COMPLETED/FAILED
-
-**OAuth2 Integration:**
-- Dynamic provider configuration from database (`oauth_providers` table)
-- Tenant-specific OAuth settings (client_id, client_secret per tenant)
-- Account linking strategies:
-  - First OAuth login: Create user + OAuth connection
-  - Existing user: Link OAuth to existing account by email
-  - Returning user: Find by (provider, provider_user_id)
-  - Email conflict: Require manual linking (security)
-
-## Testing
-
-### Test Coverage (Phase 1 - Foundation)
-
-**Comprehensive test suite с 100% покрытием реализованной функциональности:**
-
-**Test Infrastructure:**
-- JUnit 5 для unit и integration тестов
-- Spring Boot Test для интеграционных тестов
-- Testcontainers с реальной PostgreSQL (не H2 эмуляция)
-- AssertJ для fluent assertions
-- Mockito для моков
-
-**Test Structure:**
-```
-src/test/java/ru/hbb/authmax/
-├── entity/          # Unit тесты для JPA entities (4 класса, ~25 тестов)
-├── repository/      # Integration тесты с Testcontainers (4 класса, 32 теста)
-├── config/          # Configuration тесты (5 классов, 11 тестов)
-├── exception/       # Exception handler тесты (2 класса, 18 тестов)
-└── integration/     # BaseIntegrationTest для общей инфраструктуры
-```
-
-**Statistics:**
-- **15 test classes** covering 21 production classes
-- **~86 tests** total
-- **100% coverage** of Phase 1 components
-
-**Running Tests:**
-```bash
-# All tests
-./mvnw test
-
-# Specific test class
-./mvnw test -Dtest=UserRepositoryTest
-
-# Specific test method
-./mvnw test -Dtest=UserRepositoryTest#shouldSaveAndFindUserByEmail
-```
-
-**Test Details:**
-- **Entity Tests**: Бизнес-логика, методы-хелперы, валидация
-- **Repository Tests**: CRUD операции, сложные queries, indexes с реальной БД
-- **Configuration Tests**: Загрузка properties, BCrypt encoder
-- **Exception Tests**: Централизованная обработка ошибок, consistent responses
-
-Подробная документация: **TESTING.md** (на русском)
-
-## Integration Guide
-
-### Документация по интеграции клиентских приложений
-
-Полная документация по интеграции с AuthMax для различных типов приложений:
-
-**Основной документ: INTEGRATION.md (на русском)**
-
-**Что включено:**
-- 📋 Концепция Multi-tenancy и Tenant'ов
-- 🔧 Регистрация Tenant и получение API ключа
-- 💻 Frontend интеграция (React, Vue.js примеры)
-  - Регистрация и логин
-  - Хранение токенов (безопасно!)
-  - Обновление access token
-  - Logout
-  - OAuth 2.0 flow (Google, GitHub)
-  - Обработка 2FA
-  - Обработка всех типов ошибок
-- 🖥️ Backend интеграция (Node.js, Python, Java примеры)
-  - Валидация токенов через POST /api/v1/validate
-  - Middleware/Decorators для защищенных endpoints
-  - Кеширование результатов валидации
-- 🔒 Безопасность и Best Practices
-  - Где и как хранить токены
-  - HTTPS, CORS, XSS protection
-  - Безопасное хранение API ключей
-- ⚠️ Rate Limiting и обработка ошибок
-- 📊 Мониторинг и логирование
-- 🐛 Troubleshooting guide
-- ✅ Integration checklist
-
-**Быстрый старт:**
-```bash
-# 1. Зарегистрировать tenant
-POST /api/v1/admin/tenant
-
-# 2. Получить API ключ
-POST /api/v1/admin/tenant/{tenantKey}/api-keys
-
-# 3. Frontend: Login
-POST /api/v1/auth/login
-{
-  "tenantKey": "myapp-web",
-  "email": "user@example.com",
-  "password": "password"
-}
-
-# 4. Backend: Валидация токена
-POST /api/v1/validate
-Headers: X-API-Key: ak_live_xxx
-{
-  "token": "jwt_token_here",
-  "tenantKey": "myapp-web"
-}
-```
+PostgreSQL is required to run (and Docker to test). `docker-compose up -d` starts a local Postgres;
+copy `env.example` → `env` before running. The **dev profile** seeds test users via
+`TestDataInitializer` — `test@example.com / SecurePass123` (USER) and `admin@example.com / AdminPass123`
+(TENANT_ADMIN), tenant `default`.
+
+## Architecture
+
+### Request pipeline (the core of the system)
+
+Every request passes through three custom filters, registered in `SecurityConfig` before
+`UsernamePasswordAuthenticationFilter` (order matters):
+
+1. **`TenantContextFilter`** — resolves the current tenant and stores it in `TenantContext`
+   (a `ThreadLocal`). Resolution order: JWT `tenant` claim → request body `tenantKey` → `X-Tenant-Key`
+   header → API-key lookup.
+2. **`JwtAuthenticationFilter`** — parses `Authorization: Bearer`, validates the JWT, builds an
+   `AuthmaxPrincipal`, sets the `SecurityContext`. **Invalid tokens are silently ignored** — the filter
+   never rejects; `authorizeHttpRequests` rejects later if the endpoint required auth.
+3. **`ApiKeyAuthenticationFilter`** — validates `X-API-Key` for service-to-service calls (the
+   `/api/v1/validate` endpoint).
+4. **`CookieCsrfFilter`** — runs after authentication; for requests authenticated via cookie (see
+   *Corporate authentication* below) it enforces a CSRF Origin check on state-changing methods.
+   Header-authenticated and safe-method requests pass through untouched.
+
+Because filters fail open, authorization is enforced purely by the security rules and
+`@PreAuthorize` (method security is enabled). Public paths and POST-only "bootstrap" paths are
+**configuration-driven** via `app.security.public-paths` / `app.security.bootstrap-paths` — adding a
+public endpoint means updating properties, not editing `SecurityConfig`.
+
+### Token versioning (non-obvious invalidation mechanism)
+
+JWTs carry a `tv` (token-version) claim. `JwtAuthenticationFilter` rejects a user token whose `tv`
+doesn't match `users.token_version` in the DB (cached briefly by `TokenVersionService`,
+`app.security.token-version-cache-ttl-seconds`). Incrementing a user's `token_version` (e.g. on
+password change / logout-all) instantly invalidates all their outstanding access tokens without a
+blocklist. **SUPER_ADMIN tokens bypass this check** — they are self-contained and have no `users` row.
+
+### Two distinct admin tiers
+
+- **TENANT_ADMIN** — a normal user (in `users` / `user_tenants`) with the `TENANT_ADMIN` role; manages
+  one tenant via `/api/v1/admin/tenant/**` (`TenantAdminController`).
+- **SUPER_ADMIN** — operator credentials from `app.superadmin.*` (no DB row). Logs in at
+  `/api/v1/admin/super/login` for a self-contained JWT, powering the static dashboard at `/admin/`
+  (`SuperAdminController`, served from `src/main/resources/static/admin/`). Set
+  `APP_SUPERADMIN_USERNAME` blank to disable the dashboard entirely.
+
+### Outbox email pipeline
+
+Email is never sent inline. Services persist an `OutboxEvent` (status PENDING) in the same transaction
+as the business change. `OutboxDispatcher` (scheduled, `app.outbox.dispatcher-fixed-rate-ms`) polls
+pending events and routes each to an `OutboxHandler` (registered by type in `OutboxEventTypes` /
+`EmailOutboxHandlers`) with exponential-backoff retry. The actual `EmailService` has two
+implementations chosen by config: `SmtpEmailService` (real SMTP) and `LoggingEmailService`
+(`app.email.enabled=false`, logs instead of sending). Templates render via `EmailTemplateRenderer`.
+
+### OAuth provider adapters
+
+OAuth is pluggable, not hardcoded to Spring's auto-config. `OAuthAdapterRegistry` holds
+`OAuthProviderAdapter` implementations (`GoogleProviderAdapter`, `GithubProviderAdapter`,
+`YandexProviderAdapter`), each normalizing provider responses to `OAuthUserInfo`. Provider
+**credentials are stored per-tenant in the DB** (`oauth_providers`), not in `application.properties`.
+Flow lives in `OAuth2Service` / `OAuth2Controller`: `/api/v1/oauth2/authorize/{provider}?tenant=...`
+→ provider → `/api/v1/oauth2/callback/{provider}`; tokens are returned to the browser as a URL
+fragment on the configured post-login redirect. Account linking is by email.
+
+### Corporate authentication (per-tenant)
+
+Three opt-in capabilities, all configured per tenant via `/api/v1/admin/tenant/**` and resolved
+through `RegistrationPolicyService` (shared by password and OAuth flows so both stay consistent):
+
+- **Token delivery** (`tenants.auth_delivery` = `HEADER` | `COOKIE`). `HEADER` is the default and
+  unchanged: tokens in the JSON body, sent back via `Authorization: Bearer`. `COOKIE` makes
+  login/refresh/2FA/OAuth set **HttpOnly** cookies (`AuthCookieWriter`) — the refresh token lives
+  *only* in a cookie (stripped from the body), the access token is set as a cookie too.
+  `JwtAuthenticationFilter` reads the access token from the cookie when no Authorization header is
+  present. Cookie auth is intended for **same-site** web apps; cross-origin clients keep using the
+  header. The allowed web origins are a self-service per-tenant list (`tenant_cookie_origins`) used
+  by `CookieCsrfFilter` for Origin validation. CSRF protection is on by default
+  (`app.security.cookie.csrf-protection`).
+- **Registration policy** (`tenants.registration_mode` = `OPEN` | `DOMAIN_WHITELIST` |
+  `INVITE_ONLY` | `DISABLED`). Enforced on every account-creation path (password `register` *and*
+  first OAuth login), never on login of existing members. The legacy `allow_registration=false`
+  flag is honored as `DISABLED`. `DOMAIN_WHITELIST` gates on `tenant_email_domains`; `INVITE_ONLY`
+  requires a valid token from `tenant_invitations` (admin-issued, emailed via the outbox; accepting
+  pre-verifies the email and grants the invite's role).
+- **Auto-join** (`tenants.auto_join_by_domain`). A user who authenticates against a tenant they're
+  not yet a member of is auto-granted membership when their email domain matches the allow-list,
+  instead of being rejected.
+
+### Layers & packages (`ru.hbb.authmax`)
+
+`controller/` (6: Auth, User, Validation, TenantAdmin, OAuth2, SuperAdmin) → `service/` (subpackaged
+by domain: `auth`, `user`, `tenant`, `oauth`, `apikey`, `email`, `outbox`, `audit`) → `repository/`
+(13 Spring Data JPA) → `entity/` (13 JPA entities). Cross-cutting: `security/` (filters, `TenantContext`,
+`AuthmaxPrincipal`, `TokenVersionService`), `config/` (typed `*Properties` records + `@Configuration`
+beans), `dto/request|response/...`, `exception/` (`AuthmaxException` base + `GlobalExceptionHandler`
+`@RestControllerAdvice` producing a uniform `ApiResponse` / `ErrorResponse` envelope).
+
+### Database
+
+16 tables managed by **Flyway** (`src/main/resources/db/migration/V1..V5`). `ddl-auto=validate` —
+**schema changes must be new `V*__*.sql` migrations**, never entity-only edits. Tables: `users`,
+`tenants`, `user_tenants` (M:N + role + per-user 2FA), `refresh_tokens`, `api_keys`, `oauth_providers`,
+`oauth_connections`, `email_verification_tokens`, `password_reset_tokens`, `two_factor_tokens`
+(carry a `challenge_id`), `login_attempts`, `outbox_events`, `audit_logs`, plus the corporate-auth
+tables `tenant_email_domains`, `tenant_cookie_origins`, `tenant_invitations` (V5). Refresh tokens are
+DB-stored and revocable/one-time (each `/refresh` rotates the pair).
+
+## Configuration
+
+All config is env-driven through `application.properties` (`${VAR:default}` placeholders); see
+`env.example` for the full list. Three-level precedence for tenant features:
+**tenant DB column (nullable) > global `APP_FEATURE_*` env > hardcoded default**. Notable groups:
+`app.jwt.*`, `app.feature.*`, `app.email.*` + `app.outbox.*`, `app.security.*` (CORS, public/bootstrap
+paths, bcrypt cost, token-version cache), `app.api-key.*`, `app.token.*` (token byte lengths, 2FA code
+digits/TTL), `app.admin.*` (tenant-bootstrap `X-Admin-Key`), `app.superadmin.*`, `app.oauth.*`.
+
+## Conventions
+
+- **Lombok** is used throughout; ensure annotation processing is on. Config classes favor typed
+  `@ConfigurationProperties` records (`JwtConfig`, `SecurityProperties`, `OutboxConfig`, etc.).
+- Controllers return the `ApiResponse<T>` success envelope; errors flow through `GlobalExceptionHandler`
+  — throw a subclass of `AuthmaxException` (it carries the error code + HTTP status) rather than
+  building error responses by hand.
+- All data access is tenant-scoped — when adding queries, filter by tenant and read the current tenant
+  from `TenantContext`, don't trust caller-supplied IDs.

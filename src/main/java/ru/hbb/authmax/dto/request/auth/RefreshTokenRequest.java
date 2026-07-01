@@ -1,13 +1,13 @@
 package ru.hbb.authmax.dto.request.auth;
 
-import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * Request DTO for refreshing access token
+ * Request DTO for refreshing access token. The token is optional in the body: cookie-mode clients
+ * send it via the refresh cookie instead, so the controller resolves it from either source.
  */
 @Data
 @Builder
@@ -15,6 +15,5 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class RefreshTokenRequest {
 
-    @NotBlank(message = "Refresh token is required")
     private String refreshToken;
 }

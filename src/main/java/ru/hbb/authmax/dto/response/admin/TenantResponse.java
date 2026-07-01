@@ -2,6 +2,8 @@ package ru.hbb.authmax.dto.response.admin;
 
 import lombok.Builder;
 import lombok.Data;
+import ru.hbb.authmax.entity.AuthDelivery;
+import ru.hbb.authmax.entity.RegistrationMode;
 import ru.hbb.authmax.entity.Tenant;
 
 import java.time.LocalDateTime;
@@ -20,6 +22,9 @@ public class TenantResponse {
     private Boolean allowOauth;
     private Boolean require2fa;
     private Boolean allowApiKeyAuth;
+    private AuthDelivery authDelivery;
+    private RegistrationMode registrationMode;
+    private Boolean autoJoinByDomain;
     private Integer jwtAccessTtlSeconds;
     private Integer jwtRefreshTtlSeconds;
     private Integer emailVerificationTtlHours;
@@ -42,6 +47,9 @@ public class TenantResponse {
                 .allowOauth(t.getAllowOauth())
                 .require2fa(t.getRequire2fa())
                 .allowApiKeyAuth(t.getAllowApiKeyAuth())
+                .authDelivery(t.getAuthDelivery())
+                .registrationMode(t.getRegistrationMode())
+                .autoJoinByDomain(t.getAutoJoinByDomain())
                 .jwtAccessTtlSeconds(t.getJwtAccessTtlSeconds())
                 .jwtRefreshTtlSeconds(t.getJwtRefreshTtlSeconds())
                 .emailVerificationTtlHours(t.getEmailVerificationTtlHours())

@@ -1,5 +1,7 @@
 package ru.hbb.authmax.controller;
 
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -7,6 +9,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import ru.hbb.authmax.dto.response.common.ApiResponse;
+import ru.hbb.authmax.exception.InvalidTokenException;
+import ru.hbb.authmax.service.auth.AuthCookieWriter;
 import ru.hbb.authmax.dto.request.auth.LoginRequest;
 import ru.hbb.authmax.dto.request.auth.LogoutRequest;
 import ru.hbb.authmax.dto.request.auth.RefreshTokenRequest;
@@ -35,6 +39,7 @@ public class AuthController {
     private final AuthenticationService authenticationService;
     private final EmailVerificationService emailVerificationService;
     private final PasswordResetService passwordResetService;
+    private final AuthCookieWriter authCookieWriter;
 
     /**
      * Register new user
@@ -56,23 +61,37 @@ public class AuthController {
      * POST /api/v1/auth/login
      */
     @PostMapping("/login")
-    public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request) {
+    public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request,
+                                                           HttpServletResponse httpResponse) {
         log.info("Login request received for email: {}, tenant: {}", request.getEmail(), request.getTenantKey());
 
         AuthResponse response = authenticationService.login(request);
+        // In cookie-mode tenants this sets HttpOnly cookies and strips the refresh token from the body.
+        authCookieWriter.onAuthSuccess(httpResponse, response);
 
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
     /**
-     * Refresh access token
+     * Refresh access token. The refresh token comes from the body (header-mode clients) or the
+     * refresh cookie (cookie-mode clients).
      * POST /api/v1/auth/refresh
      */
     @PostMapping("/refresh")
-    public ResponseEntity<ApiResponse<AuthResponse>> refresh(@Valid @RequestBody RefreshTokenRequest request) {
+    public ResponseEntity<ApiResponse<AuthResponse>> refresh(
+            @RequestBody(required = false) RefreshTokenRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         log.info("Refresh token request received");
 
-        AuthResponse response = authenticationService.refresh(request.getRefreshToken());
+        String refreshToken = authCookieWriter.resolveRefreshToken(httpRequest,
+                request == null ? null : request.getRefreshToken());
+        if (refreshToken == null || refreshToken.isBlank()) {
+            throw new InvalidTokenException("Refresh token is required");
+        }
+
+        AuthResponse response = authenticationService.refresh(refreshToken);
+        authCookieWriter.onRefreshSuccess(httpResponse, response);
 
         return ResponseEntity.ok(ApiResponse.success(response));
     }
@@ -82,19 +101,29 @@ public class AuthController {
      * POST /api/v1/auth/logout
      */
     @PostMapping("/logout")
-    public ResponseEntity<ApiResponse<Void>> logout(@Valid @RequestBody LogoutRequest request) {
+    public ResponseEntity<ApiResponse<Void>> logout(
+            @RequestBody(required = false) LogoutRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
         log.info("Logout request received");
 
-        authenticationService.logout(request.getRefreshToken());
+        String refreshToken = authCookieWriter.resolveRefreshToken(httpRequest,
+                request == null ? null : request.getRefreshToken());
+        if (refreshToken != null && !refreshToken.isBlank()) {
+            authenticationService.logout(refreshToken);
+        }
+        authCookieWriter.clear(httpResponse);
 
         return ResponseEntity.ok(ApiResponse.success("Logged out successfully"));
     }
 
     @PostMapping("/login/2fa")
-    public ResponseEntity<ApiResponse<AuthResponse>> completeTwoFactor(@Valid @RequestBody TwoFactorRequest request) {
+    public ResponseEntity<ApiResponse<AuthResponse>> completeTwoFactor(@Valid @RequestBody TwoFactorRequest request,
+                                                                       HttpServletResponse httpResponse) {
         AuthResponse response = authenticationService.completeTwoFactor(
                 request.getChallengeId(), request.getCode(),
                 request.getDeviceId(), request.getUserAgent(), request.getIpAddress());
+        authCookieWriter.onAuthSuccess(httpResponse, response);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 

@@ -57,6 +57,12 @@ class AuthenticationServiceTest {
     @Mock
     private TwoFactorService twoFactorService;
 
+    @Mock
+    private ru.hbb.authmax.service.tenant.RegistrationPolicyService registrationPolicyService;
+
+    @Mock
+    private ru.hbb.authmax.service.tenant.InvitationService invitationService;
+
     @InjectMocks
     private AuthenticationService authenticationService;
 
@@ -123,6 +129,7 @@ class AuthenticationServiceTest {
                 .build();
 
         when(tenantRepository.findActiveByTenantKey("test-tenant")).thenReturn(Optional.of(testTenant));
+        when(registrationPolicyService.effectiveMode(any())).thenReturn(RegistrationMode.OPEN);
         when(userRepository.existsByEmail("newuser@example.com")).thenReturn(false);
         when(passwordService.isPasswordStrong("SecurePass123")).thenReturn(true);
         when(passwordService.hashPassword("SecurePass123")).thenReturn("$2a$12$hashed");
@@ -184,6 +191,7 @@ class AuthenticationServiceTest {
                 .build();
 
         when(tenantRepository.findActiveByTenantKey("test-tenant")).thenReturn(Optional.of(disabledTenant));
+        when(registrationPolicyService.effectiveMode(any())).thenReturn(RegistrationMode.DISABLED);
 
         // Act & Assert
         assertThatThrownBy(() -> authenticationService.register(request))
@@ -203,6 +211,7 @@ class AuthenticationServiceTest {
                 .build();
 
         when(tenantRepository.findActiveByTenantKey("test-tenant")).thenReturn(Optional.of(testTenant));
+        when(registrationPolicyService.effectiveMode(any())).thenReturn(RegistrationMode.OPEN);
         when(userRepository.existsByEmail("existing@example.com")).thenReturn(true);
 
         // Act & Assert
@@ -223,6 +232,7 @@ class AuthenticationServiceTest {
                 .build();
 
         when(tenantRepository.findActiveByTenantKey("test-tenant")).thenReturn(Optional.of(testTenant));
+        when(registrationPolicyService.effectiveMode(any())).thenReturn(RegistrationMode.OPEN);
         when(userRepository.existsByEmail("test@example.com")).thenReturn(false);
         when(passwordService.isPasswordStrong("weak")).thenReturn(false);
 

@@ -14,6 +14,8 @@ import ru.hbb.authmax.exception.*;
 import ru.hbb.authmax.repository.*;
 import ru.hbb.authmax.service.audit.AuditAction;
 import ru.hbb.authmax.service.audit.AuditService;
+import ru.hbb.authmax.service.tenant.InvitationService;
+import ru.hbb.authmax.service.tenant.RegistrationPolicyService;
 import ru.hbb.authmax.service.user.EmailVerificationService;
 
 import java.time.LocalDateTime;
@@ -38,6 +40,8 @@ public class AuthenticationService {
     private final LoginRateLimiter loginRateLimiter;
     private final AuditService auditService;
     private final TwoFactorService twoFactorService;
+    private final RegistrationPolicyService registrationPolicyService;
+    private final InvitationService invitationService;
 
     /**
      * Register new user
@@ -50,15 +54,11 @@ public class AuthenticationService {
         Tenant tenant = tenantRepository.findActiveByTenantKey(request.getTenantKey())
                 .orElseThrow(() -> TenantNotFoundException.byKey(request.getTenantKey()));
 
-        // Check if registration is allowed for this tenant
-        boolean allowRegistration = tenant.getAllowRegistration() != null
-                ? tenant.getAllowRegistration()
-                : true; // Default: allow
-
-        if (!allowRegistration) {
-            throw new AuthmaxException("Registration is disabled for this tenant",
-                    "REGISTRATION_DISABLED", HttpStatus.FORBIDDEN);
-        }
+        // Enforce the tenant's registration policy (disabled / domain-whitelist / invite-only).
+        // OPEN tenants pass through. A successfully validated invite is returned so we can apply
+        // its role and skip email verification below.
+        TenantInvitation invitation = enforceRegistrationPolicy(tenant, request.getEmail(),
+                request.getInviteToken());
 
         // Check if user already exists
         if (userRepository.existsByEmail(request.getEmail())) {
@@ -73,13 +73,16 @@ public class AuthenticationService {
                     "WEAK_PASSWORD", HttpStatus.BAD_REQUEST);
         }
 
+        // An invited user's email was vouched for by the admin → consider it pre-verified.
+        boolean invited = invitation != null;
+
         // Create user
         User user = User.builder()
                 .email(request.getEmail())
                 .passwordHash(passwordService.hashPassword(request.getPassword()))
                 .firstName(request.getFirstName())
                 .lastName(request.getLastName())
-                .emailVerified(false)
+                .emailVerified(invited)
                 .isActive(true)
                 .isDeleted(false)
                 .build();
@@ -87,11 +90,11 @@ public class AuthenticationService {
         user = userRepository.save(user);
         log.info("User created successfully: {}", user.getUid());
 
-        // Create user-tenant relationship
+        // Create user-tenant relationship (invited users get the role from the invitation)
         UserTenant userTenant = UserTenant.builder()
                 .user(user)
                 .tenant(tenant)
-                .role(UserRole.USER) // Default role
+                .role(invited ? invitation.getRole() : UserRole.USER)
                 .twoFaEnabled(false)
                 .isActive(true)
                 .build();
@@ -99,10 +102,15 @@ public class AuthenticationService {
         userTenantRepository.save(userTenant);
         log.info("User-tenant relationship created for user: {}, tenant: {}", user.getUid(), tenant.getTenantKey());
 
-        // Check if email verification is required
-        boolean requireEmailVerification = tenant.getRequireEmailVerification() != null
-                ? tenant.getRequireEmailVerification()
-                : true; // Default: require
+        if (invited) {
+            invitationService.accept(invitation);
+        }
+
+        // Check if email verification is required (skipped for invited, pre-verified users)
+        boolean requireEmailVerification = !invited
+                && (tenant.getRequireEmailVerification() != null
+                        ? tenant.getRequireEmailVerification()
+                        : true); // Default: require
 
         if (requireEmailVerification) {
             emailVerificationService.issueAndEnqueue(user, tenant);
@@ -119,6 +127,49 @@ public class AuthenticationService {
                         ? "Registration successful. Please verify your email."
                         : "Registration successful.")
                 .build();
+    }
+
+    /**
+     * Apply the tenant's registration policy to an account-creation attempt.
+     *
+     * @return the validated invitation when the tenant is INVITE_ONLY, otherwise {@code null}.
+     * @throws AuthmaxException if registration is not permitted for this email.
+     */
+    private TenantInvitation enforceRegistrationPolicy(Tenant tenant, String email, String inviteToken) {
+        switch (registrationPolicyService.effectiveMode(tenant)) {
+            case DISABLED:
+                throw new AuthmaxException("Registration is disabled for this tenant",
+                        "REGISTRATION_DISABLED", HttpStatus.FORBIDDEN);
+            case DOMAIN_WHITELIST:
+                if (!registrationPolicyService.matchesWhitelist(tenant, email)) {
+                    throw new AuthmaxException("Email domain is not allowed for this tenant",
+                            "EMAIL_DOMAIN_NOT_ALLOWED", HttpStatus.FORBIDDEN);
+                }
+                return null;
+            case INVITE_ONLY:
+                return invitationService.requireValid(tenant, email, inviteToken);
+            case OPEN:
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * Create membership for a user who isn't yet in the tenant, if auto-join by domain allows it;
+     * otherwise deny access exactly as before.
+     */
+    private UserTenant autoJoinOrDeny(User user, Tenant tenant) {
+        if (registrationPolicyService.canAutoJoin(tenant, user.getEmail())) {
+            log.info("Auto-joining user={} to tenant={} by email domain", user.getUid(), tenant.getTenantKey());
+            return userTenantRepository.save(UserTenant.builder()
+                    .user(user)
+                    .tenant(tenant)
+                    .role(UserRole.USER)
+                    .twoFaEnabled(false)
+                    .isActive(true)
+                    .build());
+        }
+        throw new AuthenticationException("User does not have access to this tenant");
     }
 
     /**
@@ -150,9 +201,11 @@ public class AuthenticationService {
             throw new AuthenticationException("Invalid email or password");
         }
 
-        // Check if user has access to this tenant
+        // Check if user has access to this tenant. With auto-join enabled, a user whose email
+        // domain matches the allow-list is attached to the tenant on the fly instead of being
+        // rejected.
         UserTenant userTenant = userTenantRepository.findByUserAndTenantAndIsActiveTrue(user, tenant)
-                .orElseThrow(() -> new AuthenticationException("User does not have access to this tenant"));
+                .orElseGet(() -> autoJoinOrDeny(user, tenant));
 
         // Check if email verification is required
         boolean requireEmailVerification = tenant.getRequireEmailVerification() != null

@@ -4,6 +4,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
+import ru.hbb.authmax.entity.AuthDelivery;
+import ru.hbb.authmax.entity.RegistrationMode;
 
 @Data
 public class CreateTenantRequest {
@@ -28,6 +30,12 @@ public class CreateTenantRequest {
     private Boolean allowOauth;
     private Boolean require2fa;
     private Boolean allowApiKeyAuth;
+
+    // Corporate settings (null = use defaults: HEADER delivery, OPEN registration, no auto-join)
+    private AuthDelivery authDelivery;
+    private RegistrationMode registrationMode;
+    private Boolean autoJoinByDomain;
+
     private Integer jwtAccessTtlSeconds;
     private Integer jwtRefreshTtlSeconds;
     private Integer emailVerificationTtlHours;

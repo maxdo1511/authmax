@@ -13,11 +13,13 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import ru.hbb.authmax.config.CookieProperties;
 import ru.hbb.authmax.security.AuthmaxPrincipal;
 import ru.hbb.authmax.security.TenantContext;
 import ru.hbb.authmax.security.TokenVersionService;
 import ru.hbb.authmax.service.auth.JwtService;
 
+import jakarta.servlet.http.Cookie;
 import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
@@ -35,17 +37,40 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String AUTH_HEADER = "Authorization";
     private static final String BEARER_PREFIX = "Bearer ";
 
+    /**
+     * Request attribute set to {@code true} when the JWT was read from a cookie rather than the
+     * Authorization header. {@link CookieCsrfFilter} uses it to decide whether CSRF Origin
+     * validation applies (header-auth requests can't be forged cross-site, cookie-auth can).
+     */
+    public static final String AUTH_VIA_COOKIE = "authmax.authViaCookie";
+
     private final JwtService jwtService;
     private final TokenVersionService tokenVersionService;
+    private final CookieProperties cookieProperties;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
+        boolean viaCookie = false;
+        String token = null;
+
         String header = request.getHeader(AUTH_HEADER);
-        if (header != null && header.startsWith(BEARER_PREFIX)
+        if (header != null && header.startsWith(BEARER_PREFIX)) {
+            token = header.substring(BEARER_PREFIX.length()).trim();
+        } else {
+            String cookieToken = readAccessCookie(request);
+            if (cookieToken != null && !cookieToken.isBlank()) {
+                token = cookieToken;
+                viaCookie = true;
+            }
+        }
+
+        if (token != null
                 && SecurityContextHolder.getContext().getAuthentication() == null) {
-            String token = header.substring(BEARER_PREFIX.length()).trim();
+            if (viaCookie) {
+                request.setAttribute(AUTH_VIA_COOKIE, Boolean.TRUE);
+            }
             try {
                 Claims claims = jwtService.validateToken(token);
                 String role = claims.get("role", String.class);
@@ -87,5 +112,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
         chain.doFilter(request, response);
+    }
+
+    private String readAccessCookie(HttpServletRequest request) {
+        if (request.getCookies() == null) {
+            return null;
+        }
+        for (Cookie c : request.getCookies()) {
+            if (cookieProperties.getAccessCookieName().equals(c.getName())) {
+                return c.getValue();
+            }
+        }
+        return null;
     }
 }

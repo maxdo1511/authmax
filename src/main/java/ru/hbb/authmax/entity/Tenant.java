@@ -98,6 +98,13 @@ public class Tenant {
     @Builder.Default
     private Boolean autoJoinByDomain = false;
 
+    /**
+     * Per-tenant override for the avatar feature. Null = fall back to the global
+     * {@code app.avatar.enabled} default (three-level precedence, like {@link #require2fa}).
+     */
+    @Column(name = "allow_avatars")
+    private Boolean allowAvatars;
+
     // ===== Token Settings =====
 
     @Column(name = "jwt_access_ttl_seconds")

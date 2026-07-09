@@ -77,6 +77,18 @@ public class User {
     @Builder.Default
     private Integer tokenVersion = 0;
 
+    /** S3 object key of this user's avatar (global across tenants). Null = no avatar. */
+    @Column(name = "avatar_key", columnDefinition = "TEXT")
+    private String avatarKey;
+
+    /** Stored content-type of the avatar object; used to serve/build the correct URL. */
+    @Column(name = "avatar_content_type", length = 100)
+    private String avatarContentType;
+
+    /** When the avatar was last changed; used as a cache-busting query param on the URL. */
+    @Column(name = "avatar_updated_at")
+    private LocalDateTime avatarUpdatedAt;
+
     @PrePersist
     protected void onCreate() {
         if (uid == null) {

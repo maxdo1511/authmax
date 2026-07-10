@@ -17,6 +17,7 @@ public class ValidateTokenResponse {
     private String email;
     private String tenantKey;
     private List<String> roles;
+    private String avatarUrl;
     private LocalDateTime expiresAt;
     private String reason;
 

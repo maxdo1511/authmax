@@ -18,6 +18,7 @@ import ru.hbb.authmax.dto.response.common.ApiResponse;
 import ru.hbb.authmax.dto.response.user.ProfileResponse;
 import ru.hbb.authmax.entity.User;
 import ru.hbb.authmax.security.AuthmaxPrincipal;
+import ru.hbb.authmax.service.avatar.AvatarService;
 import ru.hbb.authmax.service.user.UserService;
 
 @RestController
@@ -27,11 +28,13 @@ import ru.hbb.authmax.service.user.UserService;
 public class UserController {
 
     private final UserService userService;
+    private final AvatarService avatarService;
 
     @GetMapping("/profile")
     public ResponseEntity<ApiResponse<ProfileResponse>> profile(@AuthenticationPrincipal AuthmaxPrincipal principal) {
         User user = userService.requireUser(principal.getSubject());
-        return ResponseEntity.ok(ApiResponse.success(ProfileResponse.from(user)));
+        String avatarUrl = avatarService.urlForUser(user);
+        return ResponseEntity.ok(ApiResponse.success(ProfileResponse.from(user, avatarUrl)));
     }
 
     @PutMapping("/profile")
@@ -39,7 +42,8 @@ public class UserController {
             @AuthenticationPrincipal AuthmaxPrincipal principal,
             @Valid @RequestBody UpdateProfileRequest request) {
         User updated = userService.updateProfile(principal.getSubject(), request);
-        return ResponseEntity.ok(ApiResponse.success(ProfileResponse.from(updated)));
+        return ResponseEntity.ok(ApiResponse.success(
+                ProfileResponse.from(updated, avatarService.urlForUser(updated))));
     }
 
     @PutMapping("/password")

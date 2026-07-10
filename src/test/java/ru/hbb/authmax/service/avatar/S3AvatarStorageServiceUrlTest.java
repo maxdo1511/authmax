@@ -22,7 +22,7 @@ class S3AvatarStorageServiceUrlTest {
 
         String url = service(props).url("avatars/abc.png", "image/png", t);
 
-        assertThat(url).startsWith("https://storage.yandexcloud.net/am-avatars/avatars/abc.png?v=");
+        assertThat(url).isEqualTo("https://storage.yandexcloud.net/am-avatars/avatars/abc.png?v=1783598400");
     }
 
     @Test
@@ -34,6 +34,6 @@ class S3AvatarStorageServiceUrlTest {
 
         String url = service(props).url("avatars/abc.png", "image/png", t);
 
-        assertThat(url).startsWith("https://cdn.example.com/avatars/abc.png?v=");
+        assertThat(url).isEqualTo("https://cdn.example.com/avatars/abc.png?v=1783598400");
     }
 }

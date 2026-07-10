@@ -50,6 +50,7 @@ class AvatarServiceTest {
 
     @Test
     void uploadStoresProcessedImageAndPersistsKey() {
+        when(processor.sniff(any())).thenReturn("png");
         when(processor.process(any())).thenReturn(new ProcessedImage(new byte[]{1, 2}, "image/png", "png"));
         when(storage.url(anyString(), anyString(), any())).thenReturn("https://cdn/x.png?v=1");
 

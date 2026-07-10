@@ -26,7 +26,7 @@ public class AvatarProperties {
     private long maxFileSizeBytes = 5_242_880L;
 
     /** Accepted input formats (lower-case, no dot). Empty list = accept any format. */
-    private List<String> allowedFormats = List.of();
+    private List<String> allowedFormats = List.of("png", "jpeg");
 
     private S3 s3 = new S3();
     private Crop crop = new Crop();

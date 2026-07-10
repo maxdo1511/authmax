@@ -85,6 +85,7 @@ public class TenantService {
         if (req.getAuthDelivery() != null) t.setAuthDelivery(req.getAuthDelivery());
         if (req.getRegistrationMode() != null) t.setRegistrationMode(req.getRegistrationMode());
         if (req.getAutoJoinByDomain() != null) t.setAutoJoinByDomain(req.getAutoJoinByDomain());
+        if (req.getAllowAvatars() != null) t.setAllowAvatars(req.getAllowAvatars());
         if (req.getJwtAccessTtlSeconds() != null) t.setJwtAccessTtlSeconds(req.getJwtAccessTtlSeconds());
         if (req.getJwtRefreshTtlSeconds() != null) t.setJwtRefreshTtlSeconds(req.getJwtRefreshTtlSeconds());
         if (req.getEmailVerificationTtlHours() != null) t.setEmailVerificationTtlHours(req.getEmailVerificationTtlHours());

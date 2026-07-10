@@ -25,6 +25,7 @@ public class TenantResponse {
     private AuthDelivery authDelivery;
     private RegistrationMode registrationMode;
     private Boolean autoJoinByDomain;
+    private Boolean allowAvatars;
     private Integer jwtAccessTtlSeconds;
     private Integer jwtRefreshTtlSeconds;
     private Integer emailVerificationTtlHours;
@@ -50,6 +51,7 @@ public class TenantResponse {
                 .authDelivery(t.getAuthDelivery())
                 .registrationMode(t.getRegistrationMode())
                 .autoJoinByDomain(t.getAutoJoinByDomain())
+                .allowAvatars(t.getAllowAvatars())
                 .jwtAccessTtlSeconds(t.getJwtAccessTtlSeconds())
                 .jwtRefreshTtlSeconds(t.getJwtRefreshTtlSeconds())
                 .emailVerificationTtlHours(t.getEmailVerificationTtlHours())

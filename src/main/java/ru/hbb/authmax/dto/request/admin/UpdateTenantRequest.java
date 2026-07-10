@@ -27,6 +27,7 @@ public class UpdateTenantRequest {
     private AuthDelivery authDelivery;
     private RegistrationMode registrationMode;
     private Boolean autoJoinByDomain;
+    private Boolean allowAvatars;
     private Integer jwtAccessTtlSeconds;
     private Integer jwtRefreshTtlSeconds;
     private Integer emailVerificationTtlHours;

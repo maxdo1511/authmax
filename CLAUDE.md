@@ -124,6 +124,28 @@ through `RegistrationPolicyService` (shared by password and OAuth flows so both 
   not yet a member of is auto-granted membership when their email domain matches the allow-list,
   instead of being rejected.
 
+### Profile avatars
+
+One global avatar per user (stored in Yandex Object Storage, S3-compatible). The feature is
+independently enable-able at the global level (`APP_AVATAR_ENABLED`) and toggled per-tenant via the
+`allow_avatars` DB column (three-level precedence: tenant DB nullable > `APP_AVATAR_ENABLED` env >
+hardcoded `false`). Tenant admins flip it with `PUT /api/v1/admin/tenant/{tenantKey}` `{"allowAvatars": true}`.
+
+Config group: `app.avatar.*` (`AvatarProperties` record). Key sub-trees:
+- `app.avatar.s3.*` — bucket, region, credentials, public-base-url, presign-ttl-seconds
+- `app.avatar.crop.*` — enabled, width (512), height (512), output-format (png)
+- `app.avatar.access-mode` — `PUBLIC` (permanent URL) or `PRESIGNED` (time-limited signed URL)
+
+Implementation lives in `service/avatar/`: `AvatarService` (orchestrates), `S3AvatarStorageService`
+(implements `AvatarStorageService` — put/delete/url), `AvatarImageProcessor` (crop/resize via ImageIO).
+`AvatarController` exposes `POST/GET/DELETE /api/v1/user/avatar` (multipart `file`).
+
+`avatarUrl` is surfaced in two responses (DB lookup, not JWT claim, so always current):
+- `GET /api/v1/user/profile` — when avatar exists and feature enabled for that tenant
+- `POST /api/v1/validate` (service-to-service) — same condition
+
+Schema: migration `V6` adds `avatar_url` and `avatar_updated_at` columns to `users`.
+
 ### Layers & packages (`ru.hbb.authmax`)
 
 `controller/` (6: Auth, User, Validation, TenantAdmin, OAuth2, SuperAdmin) → `service/` (subpackaged
@@ -135,13 +157,14 @@ beans), `dto/request|response/...`, `exception/` (`AuthmaxException` base + `Glo
 
 ### Database
 
-16 tables managed by **Flyway** (`src/main/resources/db/migration/V1..V5`). `ddl-auto=validate` —
+16 tables managed by **Flyway** (`src/main/resources/db/migration/V1..V6`). `ddl-auto=validate` —
 **schema changes must be new `V*__*.sql` migrations**, never entity-only edits. Tables: `users`,
 `tenants`, `user_tenants` (M:N + role + per-user 2FA), `refresh_tokens`, `api_keys`, `oauth_providers`,
 `oauth_connections`, `email_verification_tokens`, `password_reset_tokens`, `two_factor_tokens`
 (carry a `challenge_id`), `login_attempts`, `outbox_events`, `audit_logs`, plus the corporate-auth
 tables `tenant_email_domains`, `tenant_cookie_origins`, `tenant_invitations` (V5). Refresh tokens are
-DB-stored and revocable/one-time (each `/refresh` rotates the pair).
+DB-stored and revocable/one-time (each `/refresh` rotates the pair). V6 adds `avatar_url` and
+`avatar_updated_at` to `users`, and the `allow_avatars` flag to `tenants`.
 
 ## Configuration
 
@@ -150,7 +173,8 @@ All config is env-driven through `application.properties` (`${VAR:default}` plac
 **tenant DB column (nullable) > global `APP_FEATURE_*` env > hardcoded default**. Notable groups:
 `app.jwt.*`, `app.feature.*`, `app.email.*` + `app.outbox.*`, `app.security.*` (CORS, public/bootstrap
 paths, bcrypt cost, token-version cache), `app.api-key.*`, `app.token.*` (token byte lengths, 2FA code
-digits/TTL), `app.admin.*` (tenant-bootstrap `X-Admin-Key`), `app.superadmin.*`, `app.oauth.*`.
+digits/TTL), `app.admin.*` (tenant-bootstrap `X-Admin-Key`), `app.superadmin.*`, `app.oauth.*`,
+`app.avatar.*` (S3 storage, crop, access mode — see *Profile avatars* above).
 
 ## Conventions
 

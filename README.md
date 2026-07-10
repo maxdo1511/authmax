@@ -19,6 +19,16 @@
 | **Валидация токенов** | REST-ручка для backend-микросервисов (`POST /api/v1/validate`) |
 | **Аудит** | Лог всех событий безопасности в БД |
 | **Управление** | Super Admin Dashboard (`/admin/`) + Tenant Admin API |
+| **Аватары пользователей** | Загрузка, авто-кроп 512×512, Yandex S3, per-tenant включение |
+
+### Аватары пользователей
+
+Каждый пользователь может загрузить один аватар (`POST /api/v1/user/avatar`, multipart `file`).
+Аватар глобален — виден во всех tenant'ах, где состоит пользователь. Изображение автоматически
+обрезается до квадрата и масштабируется до 512×512 px (можно изменить через `APP_AVATAR_CROP_*`).
+Хранение — Yandex Object Storage. Функция включается per-tenant флагом `allowAvatars` через
+`PUT /api/v1/admin/tenant/{tenantKey}`. Когда включена, поле `avatarUrl` автоматически появляется
+в ответах `GET /api/v1/user/profile` и `POST /api/v1/validate`.
 
 ---
 
@@ -191,6 +201,19 @@ curl -X POST http://localhost:8080/api/v1/admin/tenant/myapp/api-keys \
 | `APP_FEATURE_REQUIRE_EMAIL_VERIFY` | Требовать верификацию email | `true` |
 | `APP_FEATURE_2FA_EMAIL` | Включить поддержку 2FA | `true` |
 | `APP_SUPERADMIN_USERNAME/PASSWORD` | Логин в `/admin/` дашборд | `admin/admin` |
+| `APP_AVATAR_ENABLED` | Включить аватары глобально | `false` |
+| `APP_AVATAR_MAX_FILE_SIZE_BYTES` | Макс. размер файла аватара (байт) | `5242880` (5 МБ) |
+| `APP_AVATAR_ALLOWED_FORMATS` | Разрешённые форматы (через запятую) | `png,jpeg` |
+| `APP_AVATAR_S3_ACCESS_MODE` | Режим URL: `PUBLIC` или `PRESIGNED` | `PUBLIC` |
+| `APP_AVATAR_S3_ENDPOINT` | Эндпоинт S3 (Yandex Cloud) | `https://storage.yandexcloud.net` |
+| `APP_AVATAR_S3_BUCKET` | Имя бакета S3 | — |
+| `APP_AVATAR_S3_REGION` | Регион S3 | `ru-central1` |
+| `APP_AVATAR_S3_ACCESS_KEY` / `APP_AVATAR_S3_SECRET_KEY` | Ключи доступа к S3 | — |
+| `APP_AVATAR_S3_PUBLIC_BASE_URL` | Публичный URL бакета (для режима PUBLIC) | — |
+| `APP_AVATAR_S3_PRESIGN_TTL_SECONDS` | TTL presigned URL (для режима PRESIGNED) | `3600` |
+| `APP_AVATAR_CROP_ENABLED` | Включить авто-кроп до квадрата | `true` |
+| `APP_AVATAR_CROP_WIDTH` / `APP_AVATAR_CROP_HEIGHT` | Размер итогового аватара (px) | `512` |
+| `APP_AVATAR_CROP_OUTPUT_FORMAT` | Формат выходного файла | `png` |
 
 Полный список — в `env.example` и `src/main/resources/application.properties`.
 

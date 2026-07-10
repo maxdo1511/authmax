@@ -284,6 +284,94 @@ POST /api/v1/auth/register
 котором он ещё не состоит, автоматически получает членство (роль `USER`) вместо отказа. Удобно для
 корпоративного портала: любой сотрудник с `@company.com` получает доступ при первом входе.
 
+### Аватары пользователей (`allowAvatars`)
+
+AuthMax поддерживает загрузку аватара пользователя. Аватар — **глобальный**: один значок на
+пользователя, виден во всех tenant'ах. Хранится в Yandex Object Storage (S3-совместимый). По умолчанию
+функция отключена глобально (`APP_AVATAR_ENABLED=false`).
+
+#### Включение для tenant'а
+
+```json
+PUT /api/v1/admin/tenant/myapp-web
+{ "allowAvatars": true }
+```
+
+Пока `allowAvatars` не установлен явно, используется глобальный флаг `APP_AVATAR_ENABLED`. При
+`false` эндпоинты `/api/v1/user/avatar` возвращают `403 AVATARS_DISABLED`, а поле `avatarUrl` в
+ответах `profile` и `validate` отсутствует.
+
+#### API аватара
+
+| Метод | Путь | Описание |
+|-------|------|----------|
+| `POST` | `/api/v1/user/avatar` | Загрузить или заменить аватар (multipart/form-data, поле `file`) |
+| `GET` | `/api/v1/user/avatar` | Получить URL текущего аватара |
+| `DELETE` | `/api/v1/user/avatar` | Удалить аватар |
+
+Все три эндпоинта требуют JWT в `Authorization: Bearer` (или cookie в COOKIE-режиме).
+
+**Пример загрузки (curl):**
+
+```bash
+curl -X POST https://authmax.example.com/api/v1/user/avatar \
+  -H "Authorization: Bearer <access_token>" \
+  -F "file=@photo.png"
+```
+
+**Ответ:**
+```json
+{
+  "success": true,
+  "data": {
+    "avatarUrl": "https://storage.yandexcloud.net/my-bucket/avatars/550e8400-e29b-41d4-a716-446655440000.png",
+    "updatedAt": "2026-07-10T12:00:00Z"
+  }
+}
+```
+
+Загруженное изображение автоматически обрезается до квадрата и масштабируется до 512×512 px (настраивается
+через `APP_AVATAR_CROP_*`). Принимаются форматы `png` и `jpeg` (список задаётся `APP_AVATAR_ALLOWED_FORMATS`).
+
+#### Получение `avatarUrl` в validate и profile
+
+Как только аватар загружен и функция включена для tenant'а, поле `avatarUrl` **автоматически**
+появляется в ответах двух эндпоинтов:
+
+**`GET /api/v1/user/profile` (требует JWT):**
+```json
+{
+  "success": true,
+  "data": {
+    "uid": "550e8400-e29b-41d4-a716-446655440000",
+    "email": "user@example.com",
+    "firstName": "John",
+    "lastName": "Doe",
+    "avatarUrl": "https://storage.yandexcloud.net/my-bucket/avatars/550e8400-e29b-41d4-a716-446655440000.png"
+  }
+}
+```
+
+**`POST /api/v1/validate` (сервис-к-сервису, требует X-API-Key):**
+```json
+{
+  "success": true,
+  "data": {
+    "valid": true,
+    "userUid": "550e8400-e29b-41d4-a716-446655440000",
+    "email": "user@example.com",
+    "tenantKey": "myapp-web",
+    "roles": ["USER"],
+    "expiresAt": "2026-07-10T12:15:00Z",
+    "avatarUrl": "https://storage.yandexcloud.net/my-bucket/avatars/550e8400-e29b-41d4-a716-446655440000.png"
+  }
+}
+```
+
+Если у пользователя нет аватара или `allowAvatars` выключен для данного tenant'а, поле `avatarUrl`
+в ответе отсутствует (не `null`, а просто не включается). URL берётся из БД напрямую — не из JWT-клейма,
+поэтому всегда актуален.
+
 ## Шаг 2: Получение API ключа
 
 ### Создание API ключа

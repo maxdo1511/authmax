@@ -132,9 +132,9 @@ independently enable-able at the global level (`APP_AVATAR_ENABLED`) and toggled
 hardcoded `false`). Tenant admins flip it with `PUT /api/v1/admin/tenant/{tenantKey}` `{"allowAvatars": true}`.
 
 Config group: `app.avatar.*` (`AvatarProperties` record). Key sub-trees:
-- `app.avatar.s3.*` — bucket, region, credentials, public-base-url, presign-ttl-seconds
+- `app.avatar.s3.*` — bucket, region, credentials, public-base-url, presign-ttl-seconds,
+  `access-mode` (`PUBLIC` permanent URL | `PRESIGNED` time-limited signed URL)
 - `app.avatar.crop.*` — enabled, width (512), height (512), output-format (png)
-- `app.avatar.access-mode` — `PUBLIC` (permanent URL) or `PRESIGNED` (time-limited signed URL)
 
 Implementation lives in `service/avatar/`: `AvatarService` (orchestrates), `S3AvatarStorageService`
 (implements `AvatarStorageService` — put/delete/url), `AvatarImageProcessor` (crop/resize via ImageIO).
@@ -144,7 +144,8 @@ Implementation lives in `service/avatar/`: `AvatarService` (orchestrates), `S3Av
 - `GET /api/v1/user/profile` — when avatar exists and feature enabled for that tenant
 - `POST /api/v1/validate` (service-to-service) — same condition
 
-Schema: migration `V6` adds `avatar_url` and `avatar_updated_at` columns to `users`.
+Schema: migration `V6` adds `avatar_key`, `avatar_content_type`, and `avatar_updated_at` columns to
+`users` (the URL is derived at read-time from the key, never stored).
 
 ### Layers & packages (`ru.hbb.authmax`)
 
@@ -163,8 +164,8 @@ beans), `dto/request|response/...`, `exception/` (`AuthmaxException` base + `Glo
 `oauth_connections`, `email_verification_tokens`, `password_reset_tokens`, `two_factor_tokens`
 (carry a `challenge_id`), `login_attempts`, `outbox_events`, `audit_logs`, plus the corporate-auth
 tables `tenant_email_domains`, `tenant_cookie_origins`, `tenant_invitations` (V5). Refresh tokens are
-DB-stored and revocable/one-time (each `/refresh` rotates the pair). V6 adds `avatar_url` and
-`avatar_updated_at` to `users`, and the `allow_avatars` flag to `tenants`.
+DB-stored and revocable/one-time (each `/refresh` rotates the pair). V6 adds `avatar_key`,
+`avatar_content_type`, `avatar_updated_at` to `users`, and the `allow_avatars` flag to `tenants`.
 
 ## Configuration
 

@@ -40,7 +40,14 @@ public class JwtService {
         claims.put("role", userTenant.getRole().name());
         claims.put("tv", user.getTokenVersion() == null ? 0 : user.getTokenVersion());
 
-        return createToken(claims, user.getUid().toString(), jwtConfig.getAccessTtlMillis());
+        // Per-tenant access TTL override (symmetric with the refresh-token override applied in
+        // AuthenticationService); fall back to the global app.jwt.access-ttl when unset.
+        Integer tenantTtlSeconds = userTenant.getTenant().getJwtAccessTtlSeconds();
+        long ttlMillis = tenantTtlSeconds != null
+                ? tenantTtlSeconds * 1000L
+                : jwtConfig.getAccessTtlMillis();
+
+        return createToken(claims, user.getUid().toString(), ttlMillis);
     }
 
     /**

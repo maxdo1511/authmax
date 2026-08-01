@@ -77,12 +77,19 @@ public class ValidationController {
             return ResponseEntity.ok(ValidateTokenResponse.invalid("revoked"));
         }
 
+        User user = userRepository.findActiveByUid(UUID.fromString(claims.getSubject())).orElse(null);
+        if (user == null) {
+            return ResponseEntity.ok(ValidateTokenResponse.invalid("user_not_found"));
+        }
+
         String role = claims.get("role", String.class);
-        String avatarUrl = resolveAvatarUrl(claims.getSubject(), tokenTenant);
+        String avatarUrl = resolveAvatarUrl(user, tokenTenant);
         return ResponseEntity.ok(ValidateTokenResponse.builder()
                 .valid(true)
                 .userUid(claims.getSubject())
-                .email(claims.get("email", String.class))
+                // Read mutable profile data from the database rather than an old JWT claim.
+                .email(user.getEmail())
+                .emailVerified(Boolean.TRUE.equals(user.getEmailVerified()))
                 .tenantKey(tokenTenant)
                 .roles(role != null ? List.of(role) : List.of())
                 .avatarUrl(avatarUrl)
@@ -94,13 +101,11 @@ public class ValidationController {
     }
 
     /** Avatar URL for the token's user, or null if none / feature disabled for the tenant. */
-    private String resolveAvatarUrl(String subjectUid, String tokenTenant) {
+    private String resolveAvatarUrl(User user, String tokenTenant) {
         Tenant tenant = tenantRepository.findByTenantKey(tokenTenant).orElse(null);
         if (tenant == null || !avatarService.enabledFor(tenant)) {
             return null;
         }
-        return userRepository.findActiveByUid(UUID.fromString(subjectUid))
-                .map(avatarService::urlForUser)
-                .orElse(null);
+        return avatarService.urlForUser(user);
     }
 }

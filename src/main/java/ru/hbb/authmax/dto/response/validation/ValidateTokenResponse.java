@@ -15,6 +15,7 @@ public class ValidateTokenResponse {
     private boolean valid;
     private String userUid;
     private String email;
+    private Boolean emailVerified;
     private String tenantKey;
     private List<String> roles;
     private String avatarUrl;

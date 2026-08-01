@@ -7,6 +7,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletResponse;
 import ru.hbb.authmax.config.CookieProperties;
+import ru.hbb.authmax.config.JwtConfig;
 import ru.hbb.authmax.dto.response.auth.AuthResponse;
 import ru.hbb.authmax.entity.AuthDelivery;
 import ru.hbb.authmax.entity.Tenant;
@@ -26,9 +27,10 @@ class AuthCookieWriterTest {
     private TenantRepository tenantRepository;
 
     private final CookieProperties props = new CookieProperties();
+    private final JwtConfig jwtConfig = new JwtConfig();
 
     private AuthCookieWriter writer() {
-        return new AuthCookieWriter(props, tenantRepository);
+        return new AuthCookieWriter(props, tenantRepository, jwtConfig);
     }
 
     private AuthResponse authResponse(String tenantKey) {

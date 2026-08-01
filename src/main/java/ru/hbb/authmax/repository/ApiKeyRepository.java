@@ -17,7 +17,11 @@ public interface ApiKeyRepository extends JpaRepository<ApiKey, Long> {
 
     Optional<ApiKey> findByKeyHash(String keyHash);
 
-    @Query("SELECT ak FROM ApiKey ak WHERE ak.keyHash = :hash AND ak.isActive = true " +
+    // JOIN FETCH the tenant so it is initialized within the query's session — the
+    // ApiKeyAuthenticationFilter reads apiKey.getTenant().getTenantKey() after the
+    // @Transactional validate() has closed the session, which otherwise throws
+    // LazyInitializationException and fails all token validation.
+    @Query("SELECT ak FROM ApiKey ak JOIN FETCH ak.tenant WHERE ak.keyHash = :hash AND ak.isActive = true " +
            "AND (ak.expiresAt IS NULL OR ak.expiresAt > :now)")
     Optional<ApiKey> findValidByKeyHash(@Param("hash") String hash, @Param("now") LocalDateTime now);
 

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import ru.hbb.authmax.config.JwtConfig;
 import ru.hbb.authmax.dto.request.auth.LoginRequest;
 import ru.hbb.authmax.dto.request.auth.RegisterRequest;
 import ru.hbb.authmax.dto.response.auth.AuthResponse;
@@ -41,6 +42,9 @@ class AuthenticationServiceTest {
 
     @Mock
     private JwtService jwtService;
+
+    @Mock
+    private JwtConfig jwtConfig;
 
     @Mock
     private PasswordService passwordService;
@@ -276,6 +280,46 @@ class AuthenticationServiceTest {
 
         verify(refreshTokenRepository).save(any(RefreshToken.class));
         verify(userTenantRepository).save(testUserTenant); // recordLogin
+    }
+
+    @Test
+    @DisplayName("Login falls back to global app.jwt.access-ttl when tenant has no TTL override")
+    void shouldUseGlobalTtlWhenTenantOverrideIsNull() {
+        // Arrange: a tenant with no per-tenant TTL overrides
+        Tenant noOverride = Tenant.builder()
+                .id(1L)
+                .tenantKey("test-tenant")
+                .name("Test Tenant")
+                .isActive(true)
+                .requireEmailVerification(true)
+                .jwtAccessTtlSeconds(null)
+                .jwtRefreshTtlSeconds(null)
+                .build();
+        UserTenant ut = UserTenant.builder()
+                .id(1L).user(testUser).tenant(noOverride).role(UserRole.USER).isActive(true).build();
+
+        LoginRequest request = LoginRequest.builder()
+                .tenantKey("test-tenant")
+                .email("test@example.com")
+                .password("SecurePass123")
+                .build();
+
+        when(tenantRepository.findActiveByTenantKey("test-tenant")).thenReturn(Optional.of(noOverride));
+        when(userRepository.findActiveByEmail("test@example.com")).thenReturn(Optional.of(testUser));
+        when(passwordService.verifyPassword("SecurePass123", testUser.getPasswordHash())).thenReturn(true);
+        when(userTenantRepository.findByUserAndTenantAndIsActiveTrue(testUser, noOverride))
+                .thenReturn(Optional.of(ut));
+        when(jwtService.generateAccessToken(testUser, ut)).thenReturn("access_token");
+        when(jwtService.generateRefreshToken()).thenReturn("refresh_token");
+        when(refreshTokenRepository.save(any(RefreshToken.class))).thenReturn(testRefreshToken);
+        when(jwtConfig.getAccessTtl()).thenReturn(1800);
+        when(jwtConfig.getRefreshTtl()).thenReturn(604800);
+
+        // Act
+        AuthResponse response = authenticationService.login(request);
+
+        // Assert: expiresIn reflects the global config, not the hard-coded 900
+        assertThat(response.getExpiresIn()).isEqualTo(1800);
     }
 
     @Test

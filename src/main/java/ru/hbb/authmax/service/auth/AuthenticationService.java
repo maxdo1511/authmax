@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hbb.authmax.config.JwtConfig;
 import ru.hbb.authmax.dto.request.auth.LoginRequest;
 import ru.hbb.authmax.dto.request.auth.RegisterRequest;
 import ru.hbb.authmax.dto.response.auth.AuthResponse;
@@ -35,6 +36,7 @@ public class AuthenticationService {
     private final UserTenantRepository userTenantRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final JwtService jwtService;
+    private final JwtConfig jwtConfig;
     private final PasswordService passwordService;
     private final EmailVerificationService emailVerificationService;
     private final LoginRateLimiter loginRateLimiter;
@@ -264,9 +266,9 @@ public class AuthenticationService {
         String refreshToken = jwtService.generateRefreshToken();
 
         int accessTtlSeconds = tenant.getJwtAccessTtlSeconds() != null
-                ? tenant.getJwtAccessTtlSeconds() : 900;
+                ? tenant.getJwtAccessTtlSeconds() : jwtConfig.getAccessTtl();
         int refreshTtlSeconds = tenant.getJwtRefreshTtlSeconds() != null
-                ? tenant.getJwtRefreshTtlSeconds() : 2592000;
+                ? tenant.getJwtRefreshTtlSeconds() : jwtConfig.getRefreshTtl();
 
         RefreshToken refreshTokenEntity = RefreshToken.builder()
                 .token(refreshToken)
@@ -325,10 +327,10 @@ public class AuthenticationService {
         // Generate new access token
         String accessToken = jwtService.generateAccessToken(user, userTenant);
 
-        // Calculate access token TTL
+        // Calculate access token TTL (mirrors JwtService: tenant override, else global config)
         int accessTtlSeconds = tenant.getJwtAccessTtlSeconds() != null
                 ? tenant.getJwtAccessTtlSeconds()
-                : 900; // Default: 15 minutes
+                : jwtConfig.getAccessTtl();
 
         log.info("Access token refreshed for user: {}", user.getUid());
 

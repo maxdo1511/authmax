@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseCookie;
 import org.springframework.stereotype.Component;
 import ru.hbb.authmax.config.CookieProperties;
+import ru.hbb.authmax.config.JwtConfig;
 import ru.hbb.authmax.dto.response.auth.AuthResponse;
 import ru.hbb.authmax.entity.AuthDelivery;
 import ru.hbb.authmax.entity.Tenant;
@@ -24,10 +25,9 @@ import ru.hbb.authmax.repository.TenantRepository;
 @RequiredArgsConstructor
 public class AuthCookieWriter {
 
-    private static final int DEFAULT_REFRESH_TTL_SECONDS = 2_592_000;
-
     private final CookieProperties props;
     private final TenantRepository tenantRepository;
+    private final JwtConfig jwtConfig;
 
     /** Login / 2FA / OAuth success: set both cookies, hide refresh from the body. */
     public void onAuthSuccess(HttpServletResponse response, AuthResponse auth) {
@@ -103,7 +103,7 @@ public class AuthCookieWriter {
 
     private int refreshTtlSeconds(Tenant tenant) {
         return tenant.getJwtRefreshTtlSeconds() != null
-                ? tenant.getJwtRefreshTtlSeconds() : DEFAULT_REFRESH_TTL_SECONDS;
+                ? tenant.getJwtRefreshTtlSeconds() : jwtConfig.getRefreshTtl();
     }
 
     private void addCookie(HttpServletResponse response, String name, String value,
